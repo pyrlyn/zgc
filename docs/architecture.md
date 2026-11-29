@@ -1,7 +1,7 @@
 # zgc memory management: architecture
 
 This document explains how memory is managed in programs compiled by the KotlinX compiler
-(`newkotlinc`). For the list of implementations and how to select one, see [`../README.md`](../README.md).
+(`zkotlinc`). For the list of implementations and how to select one, see [`../README.md`](../README.md).
 
 ## 1. Layers
 
@@ -264,8 +264,8 @@ dereferencing them (acyclic objects may be freed concurrently). The unit test `g
 
 | variable | effect |
 |---|---|
-| `NEWKOTLIN_GC` | compile time: default for `--gc` |
-| `NEWKOTLIN_GC_DIR` | compile time: directory with implementations (default `<runtime>/../gc`) |
+| `ZKOTLIN_GC` | compile time: default for `--gc` |
+| `ZKOTLIN_GC_DIR` | compile time: directory with implementations (default `<runtime>/../gc`) |
 | `KX_GC_STATS=1` | run time: print `gc-stats: gc=... collections=... reclaimed=... pause_total=... pause_max=...` (ms) at exit |
 | `KX_GC_BUDGET_US` | run time, `incremental` only: per-step budget in microseconds (default 500) |
 | `KX_GC_FREE_BUDGET_US` | run time, `epoch` only: time per epoch boundary for freeing returned objects (default half of `KX_GC_TARGET_PAUSE_US`: 1500; Zig port: a quarter of its 1000, 250) |

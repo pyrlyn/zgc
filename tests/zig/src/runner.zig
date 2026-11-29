@@ -2,7 +2,7 @@
 //! inputs, same assertions and the same PASS/FAIL/SKIP lines, so the two outputs can be diffed
 //! (compare.sh). Unit-level tests are Zig objects (src/unit/*.zig, built by build.zig) linked with the
 //! runtime and one collector by the same C compiler with the same flags run.sh used; Kotlin-program tests
-//! compile tests/kt|epoch|incremental/*.kt with newkotlinc and check output, exit status and debug counters.
+//! compile tests/kt|epoch|incremental/*.kt with zkotlinc and check output, exit status and debug counters.
 //!
 //! New tests (not ports) print "gc-api ..." lines; --ported-only skips them.
 //! usage: gc-suite --obj DIR [--ported-only | --mt-only] [--coverage DIR]   (cwd: anywhere inside the repository)
@@ -72,7 +72,7 @@ fn nk(args: []const []const u8, err: p.Sink) bool {
     if (cov_dir != null) a = cat(&.{ args, &.{ "--cflags", "-O3 -flto -fprofile-instr-generate -fcoverage-mapping" } });
     return p.run(.{ .argv = cat(&.{ &.{nkc}, a }), .stderr = err }) == 0;
 }
-/// newkotlinc with explicit --cflags (ASan builds); coverage flags are appended to them.
+/// zkotlinc with explicit --cflags (ASan builds); coverage flags are appended to them.
 fn nkCflags(pre: []const []const u8, cflags: []const u8, post: []const []const u8) bool {
     const f = if (cov_dir != null) p.fmt("{s} -fprofile-instr-generate -fcoverage-mapping", .{cflags}) else cflags;
     return p.run(.{ .argv = cat(&.{ &.{nkc}, pre, &.{ "--cflags", f }, post }), .stderr = .null }) == 0;
@@ -125,7 +125,7 @@ pub fn main(init: std.process.Init.Minimal) void {
     if (obj_dir.len == 0) @panic("--obj DIR is required");
     const root = repoRoot();
     _ = chdir(p.z(root));
-    nkc = p.env("NKC") orelse "compiler/build/newkotlinc.kexe";
+    nkc = p.env("NKC") orelse "compiler/build/zkotlinc.kexe";
     if (!p.executable(nkc)) _ = p.run(.{ .argv = &.{"compiler/build.sh"}, .stderr = .inherit });
     p.default_timeout_s = testTimeout(); // after the compiler build, which may legitimately take long
     cc = p.env("NK_CC") orelse (if (p.executable("/usr/bin/clang")) "/usr/bin/clang" else "clang");

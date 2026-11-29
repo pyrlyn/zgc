@@ -1,5 +1,5 @@
 #!/bin/sh
-# Benchmarks only: prints a NEWKOTLIN_GC_DIR with every compiler/gc collector plus the third-party Boehm
+# Benchmarks only: prints a ZKOTLIN_GC_DIR with every compiler/gc collector plus the third-party Boehm
 # collector (bench/gc/third_party/boehm), so `--gc=boehm` works as a comparison baseline in bench/gc. The compiler,
 # runtime and tests never see this directory; outside benchmarks `--gc=boehm` does not exist.
 root=$(cd "$(dirname "$0")/../.." && pwd -P)

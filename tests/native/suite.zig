@@ -719,7 +719,7 @@ fn onePass() void {
     check(local_freed == ROOTS and (ring[0].hdr & kx.CNT_MASK) == 2 and trav_calls <= MAX_TRAV, "one_pass");
 }
 
-/// tests/incremental/slice_black.kt without newkotlinc: a root the collector found live leaves the
+/// tests/incremental/slice_black.kt without zkotlinc: a root the collector found live leaves the
 /// buffer, so its release later frees it exactly once (left in the buffer with the color cleared, a
 /// step started mid-release would take it for dead and free it under the release). Run in steps of
 /// one object.

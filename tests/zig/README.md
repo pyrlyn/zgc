@@ -6,7 +6,7 @@ coverage and mutation testing. The original suite stays in place until the port 
 checks that both produce the same results.
 
 Requirements: Zig 0.16+, the C compiler `run.sh` uses (`/usr/bin/clang` on macOS, or `$NK_CC`), and
-`compiler/build/newkotlinc.kexe` (built on first use, as by `run.sh`). No other dependencies.
+`compiler/build/zkotlinc.kexe` (built on first use, as by `run.sh`). No other dependencies.
 
 ```
 cd compiler/gc/tests/zig
@@ -44,7 +44,7 @@ and one `compiler/gc/<name>/gc.c` using exactly the compiler and flags `run.sh` 
 `-DKX_CAP_*` defines, `config.sh` flags, ASan builds), so the collector code under test is compiled the same
 way. Capabilities that were `#ifdef KX_CAP_*` in the C tests reach the Zig tests as arguments.
 Kotlin-program tests (`../kt`, `../epoch`, `../incremental`) are inputs shared with `run.sh`: the runner
-compiles them with `newkotlinc` and checks stdout, exit status, `leak-check: OK` and the debug counters
+compiles them with `zkotlinc` and checks stdout, exit status, `leak-check: OK` and the debug counters
 exactly as `run.sh` does. Scratch files go to `compiler/build/gc-zig-tmp-<pid>`, one per run so concurrent runs do not collide (`run.sh` uses `gc-tmp`).
 
 ## Mapping (original -> port)
@@ -73,7 +73,7 @@ masks incremental's collection count (time-budgeted slices; varies between runs 
 ## Coverage
 
 `zig build coverage` runs the whole suite with `-fprofile-instr-generate -fcoverage-mapping` on the
-collectors, the runtime and every test program (Kotlin programs via `newkotlinc --cflags`), merges the
+collectors, the runtime and every test program (Kotlin programs via `zkotlinc --cflags`), merges the
 profiles with the `llvm-profdata` matching the C compiler (`xcrun` on macOS) and writes `coverage/summary.txt`
 (line / branch / region coverage per GC file), `coverage/html/index.html` and `coverage/uncovered.txt`.
 

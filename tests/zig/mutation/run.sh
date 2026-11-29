@@ -25,7 +25,7 @@ case "$file" in
   *) echo "not a GC source: $file"; exit 2 ;;
 esac
 work="$WORK/$(echo "$file" | tr / _)"; mkdir -p "$work"
-nkc="$root/compiler/build/newkotlinc.kexe"; [ -x "$nkc" ] || (cd "$root" && compiler/build.sh >/dev/null)
+nkc="$root/compiler/build/zkotlinc.kexe"; [ -x "$nkc" ] || (cd "$root" && compiler/build.sh >/dev/null)
 # The copy holds compiler/gc and compiler/runtime (the suite's C inputs and Kotlin tests); the compiler
 # binary and the prebuilt Zig objects are shared read-only.
 setup="mkdir -p compiler && cp -R '$root/compiler/gc' '$root/compiler/runtime' compiler/ && mkdir -p compiler/build"

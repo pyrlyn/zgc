@@ -5,7 +5,7 @@
 # Writes one file per benchmark: bench/results/gc/exp/${STEP:-d2-auto}/<case>.md (best value per row in bold).
 set -eu
 cd "$(dirname "$0")/.."
-NKC=${NKC:-../bin/newkotlinc}
+NKC=${NKC:-../bin/zkotlinc}
 runs=${RUNS:-3}
 out=results/gc/exp/${STEP:-d2-auto}; tmp=../compiler/build/gcauto; mkdir -p "$out" "$tmp"
 cases="${CASES:-alloc_throughput cyclic_garbage live_heap_churn bigheap huge_live_churn wide_graph_churn cycles lru}"

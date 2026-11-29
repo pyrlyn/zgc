@@ -30,7 +30,7 @@ GCS="${GCS:-perceus incremental epoch rc}"
   echo "host_runtime=$HOST"
   echo "clock=clock_gettime_nsec_np(CLOCK_UPTIME_RAW)"
   echo "c_sources_frozen_sha=21f34a960f8b56d1dcdf1ab55b8e5e14e4e8ff31"
-  echo "note=Kotlin micro.sh/compare.sh not run (no newkotlinc)"
+  echo "note=Kotlin micro.sh/compare.sh not run (no zkotlinc)"
 } | tee "$LOG/environment.txt"
 
 compile() {

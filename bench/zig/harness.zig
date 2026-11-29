@@ -1,5 +1,5 @@
 //! Shared harness for the KotlinX GC regression benchmarks: compiles a KotlinX benchmark program with
-//! bin/newkotlinc for one `--gc`, runs it N times (fork/execve, wait4 rusage for peak RSS), times every run
+//! bin/zkotlinc for one `--gc`, runs it N times (fork/execve, wait4 rusage for peak RSS), times every run
 //! with a monotonic Timer, and parses the program's `nanos=` and the collector's `gc-stats:` line
 //! (KX_GC_STATS=1). Zig std + libc only.
 const std = @import("std");
@@ -154,7 +154,7 @@ pub fn measure(a: std.mem.Allocator, cfg: Config, b: Bench, gc: []const u8) !Mea
     const out_dir = try std.fmt.allocPrint(a, "{s}/compiler/build/zigbench", .{cfg.root});
     _ = std.c.mkdir(try z(a, out_dir), 0o755);
     const exe = try std.fmt.allocPrint(a, "{s}/{s}.{s}", .{ out_dir, gc, b.name });
-    const nkc = try std.fmt.allocPrint(a, "{s}/bin/newkotlinc", .{cfg.root});
+    const nkc = try std.fmt.allocPrint(a, "{s}/bin/zkotlinc", .{cfg.root});
     const src = try std.fmt.allocPrint(a, "{s}/{s}", .{ cfg.root, b.source });
     const gcflag = try std.fmt.allocPrint(a, "--gc={s}", .{gc});
     // Boehm is a benchmark-only baseline from bench/gc/third_party/boehm, reachable through bench/gc/gcdir.sh.
@@ -162,7 +162,7 @@ pub fn measure(a: std.mem.Allocator, cfg: Config, b: Bench, gc: []const u8) !Mea
     if (std.mem.eql(u8, gc, "boehm")) {
         const gd = try spawn(a, &.{ "/bin/sh", try std.fmt.allocPrint(a, "{s}/bench/gc/gcdir.sh", .{cfg.root}) }, &.{}, cfg.root);
         if (!gd.exit_ok) return error.GcDirFailed;
-        env = &.{try std.fmt.allocPrint(a, "NEWKOTLIN_GC_DIR={s}/compiler/build/bench-gc-dir", .{cfg.root})};
+        env = &.{try std.fmt.allocPrint(a, "ZKOTLIN_GC_DIR={s}/compiler/build/bench-gc-dir", .{cfg.root})};
     }
     const comp = try spawn(a, &.{ nkc, gcflag, src, "-o", exe }, env, cfg.root);
     if (!comp.exit_ok) {
@@ -200,14 +200,14 @@ pub fn measure(a: std.mem.Allocator, cfg: Config, b: Bench, gc: []const u8) !Mea
 extern "c" fn getcwd(buf: [*]u8, size: usize) ?[*:0]u8;
 extern "c" fn access(path: [*:0]const u8, mode: c_int) c_int;
 
-/// `explicit` if non-empty, else the nearest parent of the cwd that contains bin/newkotlinc.
+/// `explicit` if non-empty, else the nearest parent of the cwd that contains bin/zkotlinc.
 pub fn repoRoot(a: std.mem.Allocator, explicit: []const u8) ![]const u8 {
     if (explicit.len > 0) return explicit;
     var buf: [4096]u8 = undefined;
     const cwd = getcwd(&buf, buf.len) orelse return error.NoCwd;
     var dir: []const u8 = std.mem.span(cwd);
     while (true) {
-        const probe = try std.fmt.allocPrintSentinel(a, "{s}/bin/newkotlinc", .{dir}, 0);
+        const probe = try std.fmt.allocPrintSentinel(a, "{s}/bin/zkotlinc", .{dir}, 0);
         if (access(probe.ptr, 1) == 0) return a.dupe(u8, dir);
         const slash = std.mem.lastIndexOfScalar(u8, dir, '/') orelse return error.RepoRootNotFound;
         if (slash == 0) return error.RepoRootNotFound;

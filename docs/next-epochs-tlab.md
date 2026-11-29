@@ -29,7 +29,7 @@ Design sketch (Bacon et al., "Concurrent Cycle Collection in Reference Counted S
 
 Acceptance: `compiler/test.sh` + `compiler/gc/tests/run.sh` (incl. new tests: mutation during collection,
 cycles relinked across epochs, TSan build), upstream counts unchanged (PASS 2006 / MISCOMPILE 38 /
-CRASH 2) with `NEWKOTLIN_GC=epoch`, `bench/gc/compare.sh default epoch`, `bench/gc/micro.sh default epoch`;
+CRASH 2) with `ZKOTLIN_GC=epoch`, `bench/gc/compare.sh default epoch`, `bench/gc/micro.sh default epoch`;
 max pause well below `incremental`, total time within noise of `default` on nkbench.
 
 Risks: deferred RC for traced objects changes memory timing (peak RSS up); barrier cost on store-heavy

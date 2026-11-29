@@ -1,4 +1,4 @@
-// Plain reference counting without the cycle collector (newkotlinc --gc=rc). Same regions and fast paths as
+// Plain reference counting without the cycle collector (zkotlinc --gc=rc). Same regions and fast paths as
 // the default; possibly cyclic objects are freed only when their count reaches zero, so unreachable
 // reference cycles leak. Exists to measure the collector's cost and to prove the GC interface is swappable.
 #include "../common/regions.inc"
