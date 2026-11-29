@@ -1,7 +1,7 @@
 # GC regression benchmarks (Zig harness)
 
 A `zig build test` gate for the epoch collector. It compiles the existing KotlinX GC benchmark programs
-with `bin/newkotlinc --gc=epoch` (and `--gc=boehm` for reference), runs each one, and **fails loudly**
+with `bin/zkotlinc --gc=epoch` (and `--gc=boehm` for reference), runs each one, and **fails loudly**
 when a metric crosses its threshold. Every failure line names the benchmark, the metric and the numbers:
 
 ```
@@ -34,7 +34,7 @@ zig build update-baselines -Dcommit=$(git rev-parse --short HEAD)
 | `-Dbetter=F` | 0.05 | improvement that prints a "refresh baselines" note |
 | `-Dload-warn=L` | 4 | warn when the 1-minute load average exceeds `L` |
 | `-Donly=a,b` | all | benchmark names to run |
-| `-Droot=PATH` | auto | repository root (default: nearest parent of the cwd containing `bin/newkotlinc`) |
+| `-Droot=PATH` | auto | repository root (default: nearest parent of the cwd containing `bin/zkotlinc`) |
 
 Tests (one per category): allocation (`alloc_throughput`, `short_lived`, suite `alloc`), big live heaps
 (`live_heap_churn`, `big_live_churn`, `huge_live_churn`), `bigheap`, cyclic garbage (`cyclic_garbage`,

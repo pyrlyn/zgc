@@ -1,4 +1,4 @@
-// Incremental cycle collector (newkotlinc --gc=incremental): the default GC (Perceus-style RC + Bacon & Rajan
+// Incremental cycle collector (zkotlinc --gc=incremental): the default GC (Perceus-style RC + Bacon & Rajan
 // trial deletion) with the root buffer processed in slices under a per-step time budget.
 //
 // A step takes buffered roots in slices of CC_SLICE and runs MarkRoots / ScanRoots / CollectRoots on each

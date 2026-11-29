@@ -49,5 +49,5 @@ Outputs go to `artifacts/macos-local/` (not the frozen Linux VM baseline).
 
 ## Kotlin benches
 
-`bench/micro.sh`, `bench/compare.sh`, and `tests/kt` still need `newkotlinc`.
+`bench/micro.sh`, `bench/compare.sh`, and `tests/kt` still need `zkotlinc`.
 That is an explicit remaining blocker, not a claimed baseline.

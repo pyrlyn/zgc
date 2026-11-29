@@ -83,8 +83,8 @@ Paired Mac numbers for SHA `31bdbcf` live on the runner at
 
 | Piece | Why it stays |
 |---|---|
-| `tests/kt/*.kt`, `tests/epoch/*.kt`, `tests/incremental/*.kt` | Need `newkotlinc` + KotlinX runtime. Not in this repo. |
-| `bench/micro.sh`, `bench/compare.sh`, `bench/zig` | Need `newkotlinc` / `nkbench.sh`. Kotlin harnesses, not collectors. |
+| `tests/kt/*.kt`, `tests/epoch/*.kt`, `tests/incremental/*.kt` | Need `zkotlinc` + KotlinX runtime. Not in this repo. |
+| `bench/micro.sh`, `bench/compare.sh`, `bench/zig` | Need `zkotlinc` / `nkbench.sh`. Kotlin harnesses, not collectors. |
 | `bench/third_party/boehm` | Third-party C (bdwgc). Benchmark-only. |
 | `tests/zig/*` existing harness | Still links **C** collectors. Historical C-via-Zig suite. |
 | `tests/zig/mutation` | Mutates C source. |

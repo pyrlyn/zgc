@@ -12,7 +12,7 @@ index cc6f2cf..fdaf340 100755
  # One file per benchmark: bench/results/gc-micro/<bench>.json (one run per GC with all metrics, see record.py).
  set -eu
 @@ -9,7 +9,7 @@ cd "$(dirname "$0")/.."
- NKC=${NKC:-../bin/newkotlinc}
+ NKC=${NKC:-../bin/zkotlinc}
  gcs=${*:-default boehm}
  mkdir -p results/gc ../compiler/build/gcmicro
 -for g in $gcs; do for m in time rss pause_total pause_max collections; do : > results/gc/micro-$g-$m.txt; done; done

@@ -8,7 +8,7 @@
 #      precise: a --leak-check build must report zero live objects. asan: an ASan build (--alloc malloc) must pass.
 set -u
 cd "$(dirname "$0")/../../../.."
-NKC=${NKC:-compiler/build/newkotlinc.kexe}
+NKC=${NKC:-compiler/build/zkotlinc.kexe}
 [ -x "$NKC" ] || compiler/build.sh >/dev/null
 CC=${NK_CC:-$( [ -x /usr/bin/clang ] && echo /usr/bin/clang || echo clang )}
 gcs=${GCS:-$(for d in compiler/gc/*/gc.c; do basename "$(dirname "$d")"; done)}

@@ -6,7 +6,7 @@
 # Writes bench/results/gc/exp/d2-threshold/<case>.md: rows = threshold, columns = threads, best in bold.
 set -eu
 cd "$(dirname "$0")/.."
-NKC=${NKC:-../bin/newkotlinc}
+NKC=${NKC:-../bin/zkotlinc}
 runs=${RUNS:-3}
 out=${OUT:-results/gc/exp/d2-threshold}; tmp=../compiler/build/gcpar; mkdir -p "$out" "$tmp"
 cases="${CASES:-cyclic_garbage live_heap_churn big_live_churn bigheap}"

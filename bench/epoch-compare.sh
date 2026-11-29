@@ -23,7 +23,7 @@ for c in ${CASES:-huge_live_churn wide_graph_churn big_live_churn lru cycles big
   for spec in "$@"; do
     l=${spec%%=*}; t=$(tree_of "$spec")
     echo "# $l: $(git -C "$t" rev-parse --short HEAD)$(git -C "$t" diff --quiet || echo +dirty) env: $(envs_of "$spec")" >> "$f"
-    "$t/bin/newkotlinc" --gc=epoch "$t/$(src_of $c)" -o "$tmp/$l.$c" >/dev/null
+    "$t/bin/zkotlinc" --gc=epoch "$t/$(src_of $c)" -o "$tmp/$l.$c" >/dev/null
   done
   specs=("$@")
   for r in $(seq 1 "$rounds"); do

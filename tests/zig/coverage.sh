@@ -10,7 +10,7 @@ set -u
 here="$(cd "$(dirname "$0")" && pwd)"; root="$(cd "$here/../../../.." && pwd)"
 suite=$1; obj=$2; cov="$here/coverage"
 rm -rf "$cov"; mkdir -p "$cov"
-# Apple clang is what run.sh and newkotlinc use on macOS; its profile format matches xcrun's tools.
+# Apple clang is what run.sh and zkotlinc use on macOS; its profile format matches xcrun's tools.
 if [ -x /usr/bin/clang ] && xcrun -f llvm-profdata >/dev/null 2>&1; then
   export NK_CC=/usr/bin/clang; PROFDATA="xcrun llvm-profdata"; LLVMCOV="xcrun llvm-cov"
 else PROFDATA=llvm-profdata; LLVMCOV=llvm-cov; fi

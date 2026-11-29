@@ -7,7 +7,7 @@
 # Writes one file per benchmark: bench/results/gc/exp/$STEP/<case>.md (best value per row in bold).
 set -eu
 cd "$(dirname "$0")/.."
-NKC=${NKC:-../bin/newkotlinc}
+NKC=${NKC:-../bin/zkotlinc}
 labels=${*:-default epoch-base epoch}
 runs=${RUNS:-3}
 base=${EPOCH_BASE_GC_DIR:-$(cd ../.. && pwd)/kotlinx-gc/compiler/gc}
@@ -19,7 +19,7 @@ for c in $cases; do
     case $l in
       default) "$NKC" --gc=perceus "$(src $c)" -o "$tmp/$l.$c" ;;
       epoch) "$NKC" --gc=epoch "$(src $c)" -o "$tmp/$l.$c" ;;
-      epoch-base) NEWKOTLIN_GC_DIR="$base" "$NKC" --gc=epoch "$(src $c)" -o "$tmp/$l.$c" ;;
+      epoch-base) ZKOTLIN_GC_DIR="$base" "$NKC" --gc=epoch "$(src $c)" -o "$tmp/$l.$c" ;;
     esac
     : > "$tmp/$l.$c.pause"; : > "$tmp/$l.$c.rss"
   done
