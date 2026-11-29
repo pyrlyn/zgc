@@ -9,7 +9,23 @@ Frozen C collector SHA: `21f34a960f8b56d1dcdf1ab55b8e5e14e4e8ff31`.
 
 ```
 src/kxgc.zig                 KXGC_API_VERSION 1 types / ABI
-src/host.zig                 runtime symbols (rt_nanos, rt_panic, rt_rel_draining, …)
+src/host.zig                 standalone runtime symbols (clock, panic, pause accounting)
+src/runtime_host.zig         consumer adapter; runtime callbacks stay in the consumer's runtime.c
+src/lib/host_util.zig        shared allocator / environment / RSS helpers for both hosts
+src/compact.zig              Zig-only collector (no C original; ZKotlin --target=js default)
+tests/native/compact.zig     compact's own regression (it keeps no statistics)
+
+Build options used by ZKotlin and other consumers, default off: `-Dleakcheck` (region tags,
+counters, traversal validation, `rt_leak_obj`), `-Dpool` (pool the RC region natively), and
+`-Dplain-malloc` (malloc for the tracing region, and for the RC region on wasm). Trial deletion
+can read class layouts from the vtable `cyclic` slot (a pointer to `{ u32 n, size, relo; u32 offsets[n] }`,
+or the plain marker `(void *)1`) and optionally walk a recorded gray set (`scanGray` / `collectGray`,
+capped natively by `GRAY_RECORD_MAX`). `zig build gc-libs` installs static `libgc-<name>.a` linked
+with `runtime_host`; `zig build gc-bc` installs LLVM bitcode for `--target=js`. `KXGC_API_VERSION`
+remains 1: the layout in the `cyclic` slot is an additive convention, not a signature change.
+
+`host.zig` and `runtime_host.zig` must not be linked into the same executable. Both use
+`lib/host_util.zig` for allocation and environment helpers.
 src/common/{object,regions,trial_deletion}.zig
 src/{rc,perceus,incremental,epoch}.zig
 tests/native/suite.zig       gc_unit + api_test + traversal + one_pass

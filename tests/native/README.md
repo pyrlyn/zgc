@@ -17,3 +17,9 @@ node scripts/wasm/run.mjs zig-out/bin/gc-test-incremental.wasm
 ```
 
 `tests/zig/` remains the historical harness that links **C** collectors.
+
+`compact` is tested by `compact.zig` instead of `suite.zig` (it keeps no statistics). Allocation
+modes (`-Dleakcheck`, `-Dpool`, `-Dplain-malloc`) are exercised by `zig build test` with those
+flags. `runtime_host_link.zig` plus `runtime_host_stub.c` link one `gc-libs` archive to prove
+`runtime_host.zig`'s externs resolve.
+`rt_leak_obj_stub.c` supplies `rt_leak_obj` for the regions unit tests under `-Dleakcheck`.

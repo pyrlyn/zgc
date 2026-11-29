@@ -1,16 +1,46 @@
-//! Native Zig build for the KotlinX GC port.
+//! Native Zig build for the zgc (kxgc) collectors.
 //! Requires official Zig 0.17.1 (https://ziglang.org/download/ dated 2026-11-02).
 //! Do not use 0.18.0-dev (master).
 //!
 //!   zig build                        # compile every collector's test + bench binaries
 //!   zig build test                   # run native regression for all collectors
 //!   zig build test -Dgc=perceus      # one collector
+//!   zig build test -Dleakcheck       # region tags / counters / traversal validation
+//!   zig build test -Dpool            # pool the RC region natively
+//!   zig build test -Dplain-malloc    # malloc for the tracing region (and RC on wasm)
 //!   zig build bench                  # optimized ops benches (ReleaseFast; LTO on ELF/COFF only)
+//!   zig build gc-libs                # static libs for a consumer runtime (runtime_host; link with runtime.c)
+//!   zig build gc-bc                  # LLVM bitcode of those libs (ZKotlin --target=js)
 const std = @import("std");
 
-const all_gcs = [_][]const u8{ "rc", "perceus", "incremental", "epoch" };
+const all_gcs = [_][]const u8{ "rc", "perceus", "incremental", "epoch", "compact" };
+
+/// Attach the leak-check hook module to a consumer-built collector library.
+pub fn configureCollector(b: *std.Build, lib: *std.Build.Step.Compile, with_leakcheck: bool) void {
+    const options = b.addOptions();
+    options.addOption(bool, "leakcheck", with_leakcheck);
+    options.addOption(bool, "pool", false);
+    options.addOption(bool, "plain_malloc", false);
+    const host_options = b.createModule(.{ .root_source_file = b.path("src/lib/host_options.zig") });
+    host_options.addImport("gc_options", options.createModule());
+    const leakcheck = b.createModule(.{ .root_source_file = b.path("src/lib/leakcheck.zig") });
+    leakcheck.addImport("host_options", host_options);
+    lib.root_module.addImport("leakcheck", leakcheck);
+    lib.linkLibC();
+}
 
 pub fn build(b: *std.Build) void {
+    const with_leakcheck = b.option(bool, "leakcheck", "Enable C runtime leak-check ABI hooks") orelse false;
+    const with_pool = b.option(bool, "pool", "Enable pooled RT allocations") orelse false;
+    const with_plain_malloc = b.option(bool, "plain-malloc", "Use malloc for tracing allocations") orelse false;
+    const options = b.addOptions();
+    options.addOption(bool, "leakcheck", with_leakcheck);
+    options.addOption(bool, "pool", with_pool);
+    options.addOption(bool, "plain_malloc", with_plain_malloc);
+    const host_options = b.createModule(.{ .root_source_file = b.path("src/lib/host_options.zig") });
+    host_options.addImport("gc_options", options.createModule());
+    const leakcheck = b.createModule(.{ .root_source_file = b.path("src/lib/leakcheck.zig") });
+    leakcheck.addImport("host_options", host_options);
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
     const only = b.option([]const u8, "gc", "Collector to build/test (default: all)");
@@ -25,9 +55,32 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
         .link_libc = true,
     });
+    host.addImport("host_options", host_options);
+    const runtime_host = b.addModule("runtime_host", .{
+        .root_source_file = b.path("src/runtime_host.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    runtime_host.addImport("host_options", host_options);
+
+    inline for (all_gcs) |g| {
+        const mod = b.addModule(g, .{
+            .root_source_file = b.path(b.fmt("src/{s}.zig", .{g})),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        });
+        mod.addImport("kxgc", kxgc);
+        mod.addImport("host", host);
+        mod.addImport("leakcheck", leakcheck);
+        mod.addImport("host_options", host_options);
+    }
 
     const test_step = b.step("test", "Run native Zig GC regression for selected collectors");
     const bench_step = b.step("bench", "Build and run native ops benches (ReleaseFast)");
+    const libs_step = b.step("gc-libs", "Install static libs (runtime_host) for a consumer runtime");
+    const bc_step = b.step("gc-bc", "Install LLVM bitcode of the runtime_host libs (ZKotlin --target=js)");
     const bench_opt: std.builtin.Optimize = if (optimize == .debug) .fast else optimize;
     // Zig 0.17.1: LLVM LTO needs LLD. The self-hosted Mach-O linker cannot do LLVM LTO
     // ("error: LTO requires using LLD"). Keep full LTO on ELF/COFF; keep ReleaseFast on Darwin.
@@ -41,6 +94,21 @@ pub fn build(b: *std.Build) void {
         .optimize = bench_opt,
         .link_libc = true,
     });
+    host_fast.addImport("host_options", host_options);
+
+    const lib_opt: std.builtin.Optimize = .fast;
+    // The gc-bc bitcode (--target=js) is ReleaseSmall: JS size matters there, and the collector's hot helpers are
+    // `inline fn`, so it runs as fast as ReleaseFast.
+    const bc_opt: std.builtin.Optimize = .small;
+    const kxgc_lib = b.createModule(.{ .root_source_file = b.path("src/kxgc.zig") });
+    const runtime_host_lib = b.createModule(.{
+        .root_source_file = b.path("src/runtime_host.zig"),
+        .target = target,
+        .optimize = lib_opt,
+        .link_libc = true,
+    });
+    kxgc_lib.addImport("host_options", host_options);
+    runtime_host_lib.addImport("host_options", host_options);
 
     // wasm32-wasi (Node/Bun/Deno/browser via scripts/wasm/run.mjs) is single-threaded: no pthreads,
     // so `epoch` (background collector threads) is not built there.
@@ -54,6 +122,47 @@ pub fn build(b: *std.Build) void {
     // DWARF is ~94% of an optimized wasm module (1.2 MiB of 1.3 MiB) and engines keep the module bytes.
     const strip_opt = b.option(bool, "strip", "Strip debug info (default: optimized wasm builds)");
 
+    // Unit tests for hosts and region modes (pool reuse, leak-check tags). These live in `test { }`
+    // blocks and were previously unhooked from `zig build test`.
+    const host_unit = b.addTest(.{
+        .name = "host-unit",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/host.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        }),
+    });
+    host_unit.root_module.addImport("host_options", host_options);
+    const run_host_unit = b.addRunArtifact(host_unit);
+    run_host_unit.has_side_effects = true;
+    test_step.dependOn(&run_host_unit.step);
+
+    const regions_unit = b.addTest(.{
+        .name = "regions-unit",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/common/regions.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+            .imports = &.{
+                .{ .name = "kxgc", .module = kxgc },
+                .{ .name = "host", .module = host },
+                .{ .name = "leakcheck", .module = leakcheck },
+                .{ .name = "host_options", .module = host_options },
+            },
+        }),
+    });
+    regions_unit.root_module.addCSourceFile(.{
+        .file = b.path("tests/native/rt_leak_obj_stub.c"),
+        .flags = &.{"-std=c11"},
+    });
+    const run_regions_unit = b.addRunArtifact(regions_unit);
+    run_regions_unit.has_side_effects = true;
+    test_step.dependOn(&run_regions_unit.step);
+
+    var first_lib: ?*std.Build.Step.Compile = null;
+
     for (all_gcs) |g| {
         if (only) |want| if (!std.mem.eql(u8, want, g)) continue;
         if (is_wasm and std.mem.eql(u8, g, "epoch")) continue;
@@ -66,11 +175,14 @@ pub fn build(b: *std.Build) void {
         });
         coll.addImport("kxgc", kxgc);
         coll.addImport("host", host);
+        coll.addImport("leakcheck", leakcheck);
+        coll.addImport("host_options", host_options);
 
         const suite = b.addExecutable(.{
             .name = b.fmt("gc-test-{s}", .{g}),
             .root_module = b.createModule(.{
-                .root_source_file = b.path("tests/native/suite.zig"),
+                // compact keeps no statistics, which the shared suite checks: it has its own tests.
+                .root_source_file = b.path(if (std.mem.eql(u8, g, "compact")) "tests/native/compact.zig" else "tests/native/suite.zig"),
                 .target = target,
                 .optimize = optimize,
                 .link_libc = true,
@@ -97,6 +209,8 @@ pub fn build(b: *std.Build) void {
         });
         bcoll.addImport("kxgc", kxgc);
         bcoll.addImport("host", host_fast);
+        bcoll.addImport("leakcheck", leakcheck);
+        bcoll.addImport("host_options", host_options);
 
         const ops = b.addExecutable(.{
             .name = b.fmt("gc-ops-{s}", .{g}),
@@ -147,5 +261,74 @@ pub fn build(b: *std.Build) void {
             if (is_wasm) exe.stack_size = wasm_stack;
             b.installArtifact(exe);
         }
+
+        // Static library for a consumer runtime: collector + runtime_host (extern → runtime.c).
+        const coll_rt = b.createModule(.{
+            .root_source_file = b.path(b.fmt("src/{s}.zig", .{g})),
+            .target = target,
+            .optimize = lib_opt,
+            .link_libc = true,
+        });
+        coll_rt.addImport("kxgc", kxgc_lib);
+        coll_rt.addImport("host", runtime_host_lib);
+        coll_rt.addImport("leakcheck", leakcheck);
+        coll_rt.addImport("host_options", host_options);
+
+        const lib = b.addLibrary(.{
+            .name = b.fmt("gc-{s}", .{g}),
+            .linkage = .static,
+            .root_module = coll_rt,
+        });
+        // Keep the archive free of Zig LTO bitcode so clang -flto can link it with runtime.c.
+        lib.lto = .none;
+        const install_lib = b.addInstallArtifact(lib, .{});
+        libs_step.dependOn(&install_lib.step);
+        b.getInstallStep().dependOn(&install_lib.step);
+        if (first_lib == null) first_lib = lib;
+
+        // LLVM bitcode of the same library for zkotlinc --target=js (single-threaded collectors only).
+        const bc_mod = b.createModule(.{
+            .root_source_file = b.path(b.fmt("src/{s}.zig", .{g})),
+            .target = target,
+            .optimize = bc_opt,
+            .link_libc = true,
+        });
+        bc_mod.addImport("kxgc", kxgc_lib);
+        bc_mod.addImport("host", runtime_host_lib);
+        bc_mod.addImport("leakcheck", leakcheck);
+        bc_mod.addImport("host_options", host_options);
+        const bc_lib = b.addLibrary(.{ .name = b.fmt("gc-{s}-bc", .{g}), .linkage = .static, .root_module = bc_mod });
+        bc_lib.lto = .none;
+        const bc = b.addInstallFile(bc_lib.getEmittedLlvmBc(), b.fmt("lib/libgc-{s}.bc", .{g}));
+        bc_step.dependOn(&bc.step);
+    }
+
+    // Link one gc-libs archive against a stub runtime to prove runtime_host's externs resolve.
+    // Skip on wasm: the stub is a native C program.
+    if (!is_wasm) if (first_lib) |lib| {
+        const link = b.addExecutable(.{
+            .name = "runtime-host-link",
+            .root_module = b.createModule(.{
+                .root_source_file = b.path("tests/native/runtime_host_link.zig"),
+                .target = target,
+                .optimize = optimize,
+                .link_libc = true,
+            }),
+        });
+        link.root_module.addCSourceFile(.{ .file = b.path("tests/native/runtime_host_stub.c"), .flags = &.{"-std=c11"} });
+        link.root_module.linkLibrary(lib);
+        const run_link = b.addRunArtifact(link);
+        run_link.has_side_effects = true;
+        const link_step = b.step("test-runtime-host", "Link a stub runtime against libgc-* (runtime_host)");
+        link_step.dependOn(&run_link.step);
+        test_step.dependOn(&run_link.step);
+        libs_step.dependOn(&lib.step);
+    };
+
+    // Building the archives and bitcode is part of the default test (skipped on wasm cross-builds:
+    // gc-bc is already the wasm product when -Dtarget=wasm32-wasi).
+    if (!is_wasm) {
+        test_step.dependOn(libs_step);
+        test_step.dependOn(bc_step);
     }
 }
