@@ -1002,7 +1002,9 @@ const Batch = struct {
     first_id: u64 = 0,
     nsets: usize = 0,
     ends: []usize = &.{},
-    members: []?*anyopaque = &.{},
+    /// The members' chunks (see `Members`); a chunk is handed back by `validateReady` once its sets are
+    /// tested.
+    chunks: []?*anyopaque = &.{},
     /// Per set, the references into it from newer sets of this batch that its Sigma test counted as
     /// internal (`collectWhite`); null when there are none. `validate` frees a set only once every
     /// one of them went away with its source set.
@@ -1010,7 +1012,98 @@ const Batch = struct {
 };
 var cands: ?*Batch = null;
 var cands_tail: ?*Batch = null;
-var cw_m = obj.PtrStack{};
+/// The members of a detection's candidate sets, kept in return-list chunks (`RetChunk`) rather
+/// than one array: `validateReady` hands each chunk to the mutator as the list of the members it freed
+/// once every set in it was tested, so a freed member is not copied into a second list, the chunk
+/// is freed as the mutator frees its objects, and the list grows a chunk at a time. As a PtrStack
+/// an exit drain's 10M members took 128 MiB grown by realloc doubling (both blocks resident while
+/// it copied), and their return chunks another 80 MiB while the batch's array was still held.
+const Members = struct {
+    /// The chunks, in order; member `g` is item `g % RET_CHUNK` of chunk `g / RET_CHUNK`. A chunk's
+    /// `len` says full until `seal`.
+    chunks: obj.PtrStack = .{},
+    /// The last chunk's items and how many are filled (`push` costs what a PtrStack push does).
+    items: [*]*anyopaque = undefined,
+    fill: usize = RET_CHUNK,
+
+    inline fn push(m: *Members, p: *anyopaque) void {
+        if (m.fill == RET_CHUNK) {
+            @branchHint(.unlikely);
+            m.grow();
+        }
+        m.items[m.fill] = p;
+        m.fill += 1;
+    }
+
+    noinline fn grow(m: *Members) void {
+        const fresh: *RetChunk = @ptrCast(@alignCast(host.malloc(@sizeOf(RetChunk))));
+        fresh.next = null;
+        fresh.len = RET_CHUNK;
+        m.chunks.push(fresh);
+        m.items = &fresh.items;
+        m.fill = 0;
+    }
+
+    fn count(m: *const Members) usize {
+        return if (m.chunks.len == 0) 0 else (m.chunks.len - 1) * RET_CHUNK + m.fill;
+    }
+
+    /// The last chunk's `len`, before the chunks are handed to a batch.
+    fn seal(m: *Members) void {
+        if (m.chunks.len != 0) {
+            const last: *RetChunk = @ptrCast(@alignCast(m.chunks.at(m.chunks.len - 1).?));
+            last.len = m.fill;
+        }
+    }
+
+    fn at(m: *const Members, g: usize) *anyopaque {
+        return chunkItems(m.chunks.items[g / RET_CHUNK])[g % RET_CHUNK].?;
+    }
+
+    fn bytes(m: *const Members) usize {
+        return m.chunks.len * @sizeOf(RetChunk) + m.chunks.cap * @sizeOf(usize);
+    }
+};
+
+
+/// A batch chunk whose sets are all tested: its members still in it (each freed by its set) go to
+/// the mutator, packed to the front; a chunk left with few of them is copied into the open one.
+fn handChunk(c: *RetChunk) void {
+    const items: [*]?*anyopaque = @ptrCast(&c.items);
+    var k: usize = 0;
+    var j: usize = 0;
+    while (j < c.len) : (j += 1) {
+        if (items[j]) |p| {
+            c.items[k] = p;
+            k += 1;
+        }
+    }
+    if (k == 0) {
+        host.free(c);
+        return;
+    }
+    if (c_ret.tail) |t| {
+        if (RET_CHUNK - t.len >= k) {
+            @memcpy(t.items[t.len .. t.len + k], c.items[0..k]);
+            t.len += k;
+            c_ret.n += k;
+            host.free(c);
+            return;
+        }
+    }
+    c.len = k;
+    c.next = null;
+    if (c_ret.tail) |t| t.next = c else c_ret.head = c;
+    c_ret.tail = c;
+    c_ret.n += k;
+}
+
+inline fn chunkItems(c: ?*anyopaque) [*]?*anyopaque {
+    const chunk: *RetChunk = @ptrCast(@alignCast(c.?));
+    return @ptrCast(&chunk.items);
+}
+
+var cw_m = Members{};
 var cw_ends = obj.PtrStack{};
 var cw_first_id: u64 = 0;
 var cw_id: u64 = 0;
@@ -1439,7 +1532,7 @@ fn collectWhite(s: *anyopaque) void {
         tick();
     }
     cw_diff.push(@ptrFromInt(@as(usize, @bitCast(cw_sum - cw_internal))));
-    cw_ends.push(@ptrFromInt(cw_m.len));
+    cw_ends.push(@ptrFromInt(cw_m.count()));
 }
 
 var v_sid: u64 = 0;
@@ -1490,7 +1583,7 @@ fn closeSets() void {
     while (s < cw_ends.len) : (s += 1) {
         const diff: i64 = @bitCast(@intFromPtr(cw_diff.at(s)));
         const credit: i64 = if (s < cw_credit.len) @intCast(@intFromPtr(cw_credit.at(s))) else 0;
-        if (diff != credit) touchKeep(cw_m.at(start).?);
+        if (diff != credit) touchKeep(cw_m.at(start));
         start = @intFromPtr(cw_ends.at(s));
     }
     cw_diff.len = 0;
@@ -1506,39 +1599,36 @@ fn closeSets() void {
     const h = handed;
     unlock();
     if (cw_ends.len == 0) return;
-    const n = cw_m.len;
+    const n = cw_m.count();
     const k = cw_ends.len;
     c_found += @intCast(n);
     const b: *Batch = @ptrCast(@alignCast(host.malloc(@sizeOf(Batch))));
     const ends: [*]usize = @ptrCast(@alignCast(host.malloc(k * @sizeOf(usize))));
-    var mem: [*]?*anyopaque = undefined;
     var i: usize = 0;
-    if (cw_m.cap > MARKED_KEEP) {
-        // A large detection's members: the batch takes the buffer instead of a copy, which held
-        // them twice until the copy was done and kept the emptied buffer for the next detection.
-        mem = cw_m.items;
-        cw_m = .{};
-    } else {
-        mem = @ptrCast(@alignCast(host.malloc(n * @sizeOf(?*anyopaque))));
-        while (i < n) : (i += 1) mem[i] = cw_m.at(i);
-    }
-    i = 0;
     while (i < k) : (i += 1) ends[i] = @intFromPtr(cw_ends.at(i));
-    b.* = .{ .valid_after = h, .first_id = cw_first_id, .nsets = k, .ends = ends[0..k], .members = mem[0..n], .credits = credits };
+    // The batch takes the members' chunks.
+    cw_m.seal();
+    const chunks = cw_m.chunks.items[0..cw_m.chunks.len];
+    cw_m = .{};
+    b.* = .{ .valid_after = h, .first_id = cw_first_id, .nsets = k, .ends = ends[0..k], .chunks = chunks, .credits = credits };
     if (cands_tail) |t| t.next = b else cands = b;
     cands_tail = b;
-    cw_m.len = 0;
     cw_ends.len = 0;
 }
 
-fn validate(id: u64, members: []?*anyopaque, credit: usize) usize {
+/// Tests set `id` (its members: `segs`, one per chunk it lies in) and frees it if it is garbage.
+/// The slot of a member it does not return is cleared; the others go back to the mutator with their
+/// chunk (`validateReady`).
+fn validate(id: u64, segs: []const []?*anyopaque, credit: usize) usize {
     var ok = credit == 0;
     v_sid = id & CRC_MAX;
     if (ok) {
-        for (members) |m| {
-            if (obj.header(m.?).* & (DIRTY_BIT | DEAD_BIT) != 0) {
-                ok = false;
-                break;
+        check: for (segs) |seg| {
+            for (seg) |m| {
+                if (obj.header(m.?).* & (DIRTY_BIT | DEAD_BIT) != 0) {
+                    ok = false;
+                    break :check;
+                }
             }
         }
     }
@@ -1549,33 +1639,63 @@ fn validate(id: u64, members: []?*anyopaque, credit: usize) usize {
         // The set is garbage from here on, whatever the logs applied on the way say: only stale
         // hints and write-barrier entries can still name a member, and a hint that buffers one
         // makes it a zombie below.
-        for (members) |m| {
-            if (obj.vtab(m.?).trav) |trav| trav(m.?, freeCycleChild);
-            tm.* = kx.TRAV_RELEASE; // a cascade inside restored its own saved mode
-            tick();
+        var n: usize = 0;
+        for (segs) |seg| {
+            for (seg) |m| {
+                if (obj.vtab(m.?).trav) |trav| trav(m.?, freeCycleChild);
+                tm.* = kx.TRAV_RELEASE; // a cascade inside restored its own saved mode
+                tick();
+            }
+            n += seg.len;
         }
         tm.* = pm;
-        for (members) |mm| {
-            const x = mm.?;
+        for (segs) |seg| {
+            for (seg) |*slot| {
+                const x = slot.*.?;
+                clrBit(x, CAND_BIT);
+                obj.setColor(x, obj.BLACK);
+                setCrc(x, 0);
+                obj.header(x).* &= ~kx.CNT_MASK;
+                // Returned with its chunk.
+                if (has(x, kx.BUF_BIT)) {
+                    setBit(x, ZOMBIE_BIT);
+                    slot.* = null;
+                }
+                tick();
+            }
+        }
+        return n;
+    }
+    for (segs) |seg| {
+        for (seg) |*slot| {
+            const x = slot.*.?;
+            slot.* = null;
             clrBit(x, CAND_BIT);
             obj.setColor(x, obj.BLACK);
             setCrc(x, 0);
-            obj.header(x).* &= ~kx.CNT_MASK;
-            if (has(x, kx.BUF_BIT)) setBit(x, ZOMBIE_BIT) else retPush(x);
-            tick();
+            if (has(x, DEAD_BIT) or obj.refCount(x) == 0) {
+                if (has(x, kx.BUF_BIT)) releaseZombie(x) else releaseDead(x);
+            } else possibleRoot(x);
         }
-        return members.len;
-    }
-    for (members) |mm| {
-        const x = mm.?;
-        clrBit(x, CAND_BIT);
-        obj.setColor(x, obj.BLACK);
-        setCrc(x, 0);
-        if (has(x, DEAD_BIT) or obj.refCount(x) == 0) {
-            if (has(x, kx.BUF_BIT)) releaseZombie(x) else releaseDead(x);
-        } else possibleRoot(x);
     }
     return 0;
+}
+
+/// The segments of a set over several chunks, `start..end`, whose last chunk `hi` starts at `hb`.
+fn spanSegs(chunks: []?*anyopaque, start: usize, end: usize, hi: usize, hb: usize) [][]?*anyopaque {
+    var lo = hi;
+    var lb = hb;
+    while (start < lb) {
+        lo -= 1;
+        lb -= RET_CHUNK;
+    }
+    const n = hi - lo + 1;
+    const segs: [*][]?*anyopaque = @ptrCast(@alignCast(host.malloc(n * @sizeOf([]?*anyopaque))));
+    segs[0] = chunkItems(chunks[lo])[start - lb .. RET_CHUNK];
+    var k: usize = 1;
+    while (k < n - 1) : (k += 1) segs[k] = chunkItems(chunks[lo + k])[0..RET_CHUNK];
+    segs[n - 1] = chunkItems(chunks[hi])[0 .. end - hb];
+    return segs[0..n];
 }
 
 fn validateReady(upto: u64, force: bool) usize {
@@ -1589,16 +1709,35 @@ fn validateReady(upto: u64, force: bool) usize {
         // are then not used, and the sets that need them fail.
         v_first = b.first_id;
         v_credits = if (next_set_id - b.first_id <= CRC_MAX) b.credits else null;
+        // The chunks are walked down with the sets, without dividing (sets are mostly pairs): `hi`
+        // holds the set's last member and starts at member `hb`; `0..top` are not handed back yet.
+        var top: usize = b.chunks.len;
+        var hi: usize = top - 1;
+        var hb: usize = hi * RET_CHUNK;
         var i: usize = b.nsets;
         while (i != 0) {
             i -= 1;
             const start: usize = if (i == 0) 0 else b.ends[i - 1];
+            const end = b.ends[i];
             const credit: usize = if (b.credits) |c| c[i] else 0;
-            freed += validate(b.first_id + i, b.members[start..b.ends[i]], credit);
+            while (end - 1 < hb) {
+                hi -= 1;
+                hb -= RET_CHUNK;
+            }
+            // One call site: `validate` stays inlined (called once per set, and sets are mostly pairs).
+            const one = [1][]?*anyopaque{chunkItems(b.chunks[hi])[start -| hb .. end - hb]};
+            const segs: []const []?*anyopaque = if (start >= hb) &one else spanSegs(b.chunks, start, end, hi, hb);
+            freed += validate(b.first_id + i, segs, credit);
+            if (start < hb) host.free(@ptrCast(@constCast(segs.ptr)));
+            // A chunk whose first member was in this set is done: the rest of it is newer sets.
+            while (top != 0 and (top - 1) * RET_CHUNK >= start) {
+                top -= 1;
+                handChunk(@ptrCast(@alignCast(b.chunks[top].?)));
+            }
         }
         v_credits = null;
         if (b.credits) |c| host.free(@ptrCast(c));
-        host.free(@ptrCast(b.members.ptr));
+        host.free(@ptrCast(b.chunks.ptr));
         host.free(@ptrCast(b.ends.ptr));
         host.free(@ptrCast(b));
     }
@@ -1648,7 +1787,7 @@ fn detectPrepare(major: bool) obj.PtrStack {
     return roots;
 }
 
-/// Capacity `c_marked` and `cw_m` keep between detections (64 KiB).
+/// Capacity `c_marked` and `c_work` keep between detections (64 KiB).
 const MARKED_KEEP = 8192;
 
 /// End of a detection for an object it marked (a root, or in `c_marked`): it lets go of it.
@@ -2180,7 +2319,7 @@ pub export fn rt_gc_stats(out: *kx.Stats) void {
 
 fn epochDebug() void {
     const mib = 1.0 / 1048576.0;
-    _ = std.c.printf("epoch: mem MiB slabs=%.2f logs=%lld(%.2f) stacks(cap) roots=%.2f deferred=%.2f live_def=%.2f work=%.2f black=%.2f marked=%.2f ret-pending=%zu cw=%.2f dying=%.2f\n", @as(f64, @floatFromInt(dbg_slab_bytes)) * mib, @as(c_longlong, dbg_log_allocs), @as(f64, @floatFromInt(dbg_log_allocs * @sizeOf(Log))) * mib, capMib(&c_roots), @as(f64, @floatFromInt(c_deferred.bytes())) * mib, capMib(&c_live_def), capMib(&c_work), capMib(&c_black), capMib(&c_marked), c_ret.n + ret_shared.n + mut.ret_local.n, capMib(&cw_m) + capMib(&cw_ends), capMib(&c_dying));
+    _ = std.c.printf("epoch: mem MiB slabs=%.2f logs=%lld(%.2f) stacks(cap) roots=%.2f deferred=%.2f live_def=%.2f work=%.2f black=%.2f marked=%.2f ret-pending=%zu cw=%.2f dying=%.2f\n", @as(f64, @floatFromInt(dbg_slab_bytes)) * mib, @as(c_longlong, dbg_log_allocs), @as(f64, @floatFromInt(dbg_log_allocs * @sizeOf(Log))) * mib, capMib(&c_roots), @as(f64, @floatFromInt(c_deferred.bytes())) * mib, capMib(&c_live_def), capMib(&c_work), capMib(&c_black), capMib(&c_marked), c_ret.n + ret_shared.n + mut.ret_local.n, @as(f64, @floatFromInt(cw_m.bytes())) * mib + capMib(&cw_ends), capMib(&c_dying));
     _ = std.c.printf("epoch: threshold=%zu log_cap=%zu stable=%lld collections=%lld logs_handed=%llu alloc_cuts=%lld max_queued=%zu\n", c_threshold, log_cap.load(.monotonic), @as(c_longlong, c_stable_n), @as(c_longlong, gc_st.collections), @as(c_ulonglong, handed), @as(c_longlong, dbg_alloc_cuts), max_queued);
     _ = std.c.printf("epoch: majors=%lld live_def_flushes=%lld logs_polled=%lld traversed=%lld found=%lld defer_flush=%lld major_ratio=%lld\n", @as(c_longlong, dbg_majors), @as(c_longlong, dbg_flushes), @as(c_longlong, dbg_polled), @as(c_longlong, c_traversed), @as(c_longlong, c_found), @as(c_longlong, defer_flush), @as(c_longlong, major_ratio));
 }

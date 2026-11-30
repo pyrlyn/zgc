@@ -335,6 +335,17 @@ What differs from `epoch/gc.c` on the mutator side, and what the port had lost.
   doubly linked list left one stale entry per node: the stack grew to the whole list); a large
   detection's member buffer is handed to its candidate batch instead of copied. Exit drain of
   `kt-zig huge_live_churn` (10M nodes): peak RSS 820 -> 740 MiB, 1.42 -> 1.25 s.
+- **Candidate members** are kept in returned-object chunks (`Members`), not one array: validation
+  hands each chunk to the mutator, compacted, as the list of the members it freed, once the set
+  holding its first member is tested (the rest of a chunk is newer sets, tested before), so a freed
+  member is not copied into a second list and a chunk is freed as its objects are. As an array the
+  members grew by realloc doubling (both blocks resident during the copy: 128 MiB for 10M members)
+  and their returned chunks took as much again while the batch still held it. Sets are mostly
+  pairs, so `validateReady` walks the chunks down with the sets without dividing, and `validate`
+  (one call site, inlined) gets a set as slices, one per chunk it lies in. Peak RSS: `kt-zig
+  huge_live_churn` 764 -> 658 MiB, `wide_graph_churn` 879 -> 826, `big_live_churn` 161 -> 150,
+  `live_heap_churn` 24.1 -> 21.5; `cyclic_garbage` ~5% slower (3912 detections of ~1000 members,
+  cause not found: not the return order, nor fresh chunk memory).
 - **Returns during `rt_gc_collect`.** The mutator frees the objects a full cycle returns while
   that cycle still runs (`publishReturns` wakes it), not all of them after it.
 - `rt_gc_root_hint(null)` logs nothing (C logs a null entry, which the collector dereferences);

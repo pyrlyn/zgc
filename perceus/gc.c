@@ -36,6 +36,9 @@ static KxGcStats gc_stats;
  *     slabs at least): a decrement of a buffered object does not reach the collector, so garbage behind
  *     a deferred root shows only in the heap's growth. The pool checks before it takes a slab
  *     (RG_TRACE_GROW_HOOK). Without the pool (--leak-check, --alloc malloc) only the first rule applies.
+ * cc_deferred is a bitmap set (common/page_set.inc: about one bit per 8 bytes of the deferred objects' memory,
+ * not an 8-byte pointer each, which grew to 16 MiB on kt big_live_churn's 2M-node live list) that the major
+ * collection walks in place: a deferred root is buffered and not in cc_roots, so it is in neither twice.
  * rt_gc_collect runs major collections only. */
 #define CC_MAJOR_TRACED_RATIO 4
 #define CC_MAJOR_GROWTH_RATIO 2
@@ -47,7 +50,7 @@ static KxGcStats gc_stats;
  * another major collection re-traced the list to reclaim < 1%. */
 #define CC_MAJOR_HEADROOM CC_THRESHOLD
 static size_t cc_major_mult = 1;
-static PtrStack cc_deferred;       /* buffered roots left to the next major collection */
+static PageSet cc_deferred = PAGE_SET_INIT;   /* buffered roots left to the next major collection */
 static size_t cc_major_traced;     /* objects the last major collection traced */
 static size_t cc_major_slabs;      /* rg_trace_slabs() after the last major collection */
 
@@ -56,15 +59,15 @@ static int grow_due(void) {
     return grown >= (at > CC_MAJOR_GROWTH_MIN ? at : CC_MAJOR_GROWTH_MIN);
 }
 static int major_due(void) {
-    if (cc_deferred.len == 0) return 0;
+    if (cc_deferred.count == 0) return 0;
     size_t at = cc_major_traced / CC_MAJOR_TRACED_RATIO;
-    return cc_deferred.len >= (at > CC_THRESHOLD ? at : CC_THRESHOLD) * cc_major_mult + CC_MAJOR_HEADROOM || grow_due();
+    return cc_deferred.count >= (at > CC_THRESHOLD ? at : CC_THRESHOLD) * cc_major_mult + CC_MAJOR_HEADROOM || grow_due();
 }
 
 static void collect_cycles(void);
 
 static void cc_on_grow(void) {
-    if (!cc_running && !rt_rel_draining && cc_deferred.len && grow_due()) collect_cycles();
+    if (!cc_running && !rt_rel_draining && cc_deferred.count && grow_due()) collect_cycles();
 }
 
 void rt_cc_possible_root(void *obj) {
@@ -82,6 +85,9 @@ void rt_cc_dead(void *obj) {
     if (!is_buffered(obj)) vtab(obj)->freemem(obj);
 }
 
+/* Out of line: deferring is rare next to the roots mark_roots and CollectRoots go through. */
+__attribute__((noinline)) static void defer_root(void *root) { ps_add(&cc_deferred, root); }
+
 /* MarkRoots: keep the roots that are still PURPLE with a live count and mark-gray them. Every other root
  * leaves the buffer; if it died while buffered (BLACK, count 0) it is freed here. Returns the kept count. */
 static size_t mark_roots(void **roots, size_t n) {
@@ -89,7 +95,7 @@ static size_t mark_roots(void **roots, size_t n) {
     for (size_t i = 0; i < n; i++) {
         void *root = roots[i];
         if (color(root) == PURPLE && ref_count(root) > 0) {
-            if (cc_minor && is_old(root)) stack_push(&cc_deferred, root);   /* stays buffered */
+            if (cc_minor && is_old(root)) defer_root(root);   /* stays buffered */
             else { mark_gray(root); roots[kept++] = root; }
         } else {
             clear_buffered(root);
@@ -99,46 +105,65 @@ static size_t mark_roots(void **roots, size_t n) {
     return kept;
 }
 
+/* MarkRoots over the deferred roots of a major collection: the live purple ones stay in the set and are
+ * mark-grayed; every other one leaves it and the buffer (freed if it died while buffered). */
+static void mark_deferred(void) {
+    PsCursor c = {0};
+    for (void *root; (root = ps_next(&c, &cc_deferred));) {
+        if (color(root) == PURPLE && ref_count(root) > 0) { mark_gray(root); continue; }
+        ps_remove(&cc_deferred, root);
+        clear_buffered(root);
+        if (color(root) == BLACK && ref_count(root) == 0) vtab(root)->freemem(root);
+    }
+}
+
 /* Releases the acyclic children and untraced fields of all garbage, then frees it. Returns the number of
  * objects freed. */
 static size_t free_garbage(void) {
     release_acyclic_children();
+    PsCursor c = {0};
     for (size_t i = 0; i < cc_garbage.len; i++) vtab(cc_garbage.items[i])->relo(cc_garbage.items[i]);
+    for (void *g; (g = ps_next(&c, &cc_garbage_set));) vtab(g)->relo(g);
     for (size_t i = 0; i < cc_garbage.len; i++) vtab(cc_garbage.items[i])->freemem(cc_garbage.items[i]);
-    size_t freed = cc_garbage.len;
+    c = (PsCursor){0};
+    for (void *g; (g = ps_next(&c, &cc_garbage_set));) vtab(g)->freemem(g);
+    size_t freed = cc_garbage.len + cc_garbage_set.count;
     cc_garbage.len = 0;
+    if (cc_garbage_set.len) ps_clear(&cc_garbage_set);
     return freed;
 }
 
 static void collect_cycles(void) {
     if (cc_running) return;
     int major = cc_force_major || major_due();
-    if (cc_roots.len == 0 && !(major && cc_deferred.len)) return;
+    if (cc_roots.len == 0 && !(major && cc_deferred.count)) return;
     cc_running = 1;
     int64_t start = rt_nanos();
 #ifdef RT_LEAKCHECK
     cc_runs++;
 #endif
     PtrStack roots = cc_roots; cc_roots = (PtrStack){0};   /* new possible roots go to a fresh buffer */
-    if (major) {
-        /* The larger buffer takes the smaller one's roots: copying the deferred roots onto the roots kept
-         * both buffers at once (+5 MiB peak on zig cycles). Their order does not matter here. */
-        if (cc_deferred.len > roots.len) { PtrStack t = roots; roots = cc_deferred; cc_deferred = t; }
-        for (size_t i = 0; i < cc_deferred.len; i++) stack_push(&roots, cc_deferred.items[i]);
-        free(cc_deferred.items);
-        cc_deferred = (PtrStack){0};
-    }
     cc_minor = !major;
     cc_hit_old = 0;
     cc_traced = 0;
     roots.len = mark_roots(roots.items, roots.len);
+    /* A major collection also takes the deferred roots, walking the set in place (a minor one only adds to
+     * it): mark_deferred leaves the live purple ones in it, and nothing is added until it is cleared. */
+    if (major) mark_deferred();
+    PsCursor c = {0};
     for (size_t i = 0; i < roots.len; i++) scan(roots.items[i]);    /* ScanRoots */
+    if (major) for (void *r; (r = ps_next(&c, &cc_deferred));) scan(r);
     for (size_t i = 0; i < roots.len; i++) {                       /* CollectRoots */
         void *root = roots.items[i];
         /* A live root of a minor collection that reached an old object: deferred (ScanBlack made it old). */
-        if (cc_hit_old && color(root) == BLACK) { set_color(root, PURPLE); stack_push(&cc_deferred, root); continue; }
+        if (cc_hit_old && color(root) == BLACK) { set_color(root, PURPLE); defer_root(root); continue; }
         clear_buffered(root);
         collect_white(root);
+    }
+    if (major) {
+        c = (PsCursor){0};
+        for (void *r; (r = ps_next(&c, &cc_deferred));) { clear_buffered(r); collect_white(r); }
+        ps_clear(&cc_deferred);   /* before the garbage, some of it deferred roots, is freed */
     }
     size_t reclaimed = free_garbage();
     release_lost();
@@ -162,7 +187,7 @@ static void collect_cycles(void) {
 void rt_gc_collect(void) {
     if (cc_running) return;
     cc_force_major = 1;
-    while (cc_roots.len || cc_deferred.len) collect_cycles();
+    while (cc_roots.len || cc_deferred.count) collect_cycles();
     cc_force_major = 0;
 }
 const char *rt_gc_name(void) { return "perceus"; }

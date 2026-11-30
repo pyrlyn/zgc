@@ -41,9 +41,22 @@ static inline int is_old(void *obj) { return (*header(obj) & OLD_BIT) != 0; }
 static inline int skips_old(void *obj) { return CC_GENERATIONS && cc_minor && is_old(obj); }
 static inline void promote(void *obj) { if (CC_GENERATIONS) *header(obj) |= OLD_BIT; }
 
+#include "page_set.inc"
+
+/* The pass entry points below are called once per root from the root loops and again from the deferred-set
+ * walks; with two callers LLVM left them out of line, and the call per root made every C incremental step
+ * slower (kt cyclic_garbage: +30% pause time), so they are always inlined. */
+#define CC_PASS static inline __attribute__((always_inline))
+
 static PtrStack cc_work;      /* MarkGray / Scan / CollectWhite work list */
 static PtrStack cc_blacken;   /* ScanBlack work list (separate: scan_black runs inside scan) */
-static PtrStack cc_garbage;   /* garbage found by CollectWhite, freed by the caller */
+/* Garbage found by CollectWhite, freed by the caller: the first CC_GARBAGE_STACK_MAX objects in cc_garbage,
+ * the rest in cc_garbage_set (page_set.inc, about 1/64 of their memory). A stack is the faster of the two;
+ * an unbounded one grew by doubling to 8 bytes per object on a big dying structure (the exit collection of
+ * kt big_live_churn: a 16 MiB list, the old and the new block resident while realloc copied). */
+#define CC_GARBAGE_STACK_MAX ((512u << 10) / sizeof(void *))
+static PtrStack cc_garbage;
+static PageSet cc_garbage_set = PAGE_SET_INIT;
 static PtrStack cc_acyclic;   /* acyclic children of garbage, released after CollectRoots */
 static size_t cc_traced;      /* objects visited by mark_gray in the current collection */
 
@@ -60,7 +73,7 @@ static void mark_gray_child(void *child) {
     if (skips_old(child)) { cc_hit_old = 1; return; }
     mark_gray_claim(child);
 }
-static void mark_gray(void *root) {
+CC_PASS void mark_gray(void *root) {
     size_t traced = 0;
     mark_gray_claim(root);
     while (cc_work.len) {
@@ -93,7 +106,7 @@ static void scan_claim(void *obj) {
     stack_push(&cc_work, obj);
 }
 static void scan_child(void *child) { if (child && is_cyclic(child)) scan_claim(child); }
-static void scan(void *root) {
+CC_PASS void scan(void *root) {
     scan_claim(root);
     while (cc_work.len) {
         void *obj = stack_pop(&cc_work);
@@ -122,7 +135,13 @@ static void collect_white_child(void *child) {
         stack_push(&cc_lost, child);
     }
 }
-static void collect_white(void *root) {
+/* Out of line: the set is the rare case, and ps_add inlined into collect_white's loop costs every collection. */
+__attribute__((noinline)) static void spill_garbage(void *obj) { ps_add(&cc_garbage_set, obj); }
+static inline void push_garbage(void *obj) {
+    if (cc_garbage.len == cc_garbage.cap && cc_garbage.cap >= CC_GARBAGE_STACK_MAX) spill_garbage(obj);
+    else stack_push(&cc_garbage, obj);
+}
+CC_PASS void collect_white(void *root) {
     if (!collect_white_claim(root)) return;
     /* A list or map traversed here gives its elements up to the collector (runtime.c rt_list_trav), so the
      * garbage object's relo frees only its memory. */
@@ -130,7 +149,7 @@ static void collect_white(void *root) {
     while (cc_work.len) {
         void *obj = stack_pop(&cc_work);
         vtab(obj)->trav(obj, collect_white_child);
-        stack_push(&cc_garbage, obj); /* freed after all roots are processed: other garbage may still point here */
+        push_garbage(obj); /* freed after all roots are processed: other garbage may still point here */
     }
     rt_trav_mode = RT_TRAV_SCAN;
 }

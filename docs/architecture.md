@@ -158,7 +158,8 @@ released through the RC path if their count is zero, else buffered as possible r
 is due when
 - as many roots are deferred as 1/4 (`CC_MAJOR_TRACED_RATIO`) of what the last major collection traced
   (10 000 at least), times a multiplier that an unproductive major collection (it reclaimed less than 1/4
-  of what it traced) doubles up to 4 (`CC_MAJOR_MULT_MAX`) and a productive one resets to 1, plus 10 000
+  of what it traced) doubles up to 4 (`CC_MAJOR_MULT_MAX`) and a productive one resets to 1 (halves, in C `incremental`: a
+  major step productive on the young garbage it also takes otherwise brought the next ones back at once), plus 10 000
   roots of headroom in C and in Zig `perceus` (`CC_MAJOR_HEADROOM`): at the maximum multiplier the limit is what the last major
   collection traced, and churn that touches every old object defers about that many roots, so without it a
   few young roots more decided whether another major collection re-traced the list (kt `live_heap_churn`:
@@ -171,19 +172,22 @@ is due when
 
 `rt_gc_collect` and program exit run major collections only, so the leak check stays exact. kt
 `big_live_churn` (2M live list nodes relinked): 36 collections each re-traced the list, 2.0 s → 0.4 s;
-`live_heap_churn` 0.26 → 0.10 s. In C the deferred set is a root stack, 8 bytes per deferred root (peak RSS
-+4-8% on those benches); a major collection hands the smaller of the root buffer and the deferred set to the
-larger one instead of always copying the deferred roots onto the root buffer, so the two never peak together.
-Zig `perceus` keeps the deferred roots in a bitmap set instead (`src/common/page_set.zig`, Zig
-`incremental`'s sets: one bit per 8 bytes of the 16 KiB pages that hold a member, found through a hash
-table), which the major collection walks in place; a deferred root is buffered and not in the root buffer,
-so it is never in both. Its other per-object lists are bounded the same way: the garbage list of a
-collection is a stack up to a 512 KiB block (`GARBAGE_STACK_MAX`) and a bitmap set past it (the exit
-collection of kt `big_live_churn`'s 2M-node list grew a 16 MiB list), and the gray record stops at the
-capacity of a 512 KiB block (`GRAY_RECORD_MAX`; at 512 KiB / 8 it grew to a 1 MiB block for four entries).
+`live_heap_churn` 0.26 → 0.10 s. Both C and Zig `perceus` keep the deferred roots in a bitmap set
+(`common/page_set.inc`, `src/common/page_set.zig`, Zig `incremental`'s sets: one bit per 8 bytes of the
+16 KiB pages that hold a member, found through a hash table), which the major collection walks in place; a
+deferred root is buffered and not in the root buffer, so it is never in both. (As a root stack, 8 bytes per
+deferred root, it cost +4-8% peak RSS on those benches.) The C bitmaps come from `calloc`, not the tracing
+pool, whose slab take can start a collection. The other per-object lists are bounded the same way: the
+garbage list of a collection is a stack up to a 512 KiB block (`CC_GARBAGE_STACK_MAX`, Zig
+`GARBAGE_STACK_MAX`) and a bitmap set past it (the exit collection of kt `big_live_churn`'s 2M-node list
+grew a 16 MiB list), and in Zig the gray record stops at the capacity of a 512 KiB block (`GRAY_RECORD_MAX`;
+at 512 KiB / 8 it grew to a 1 MiB block for four entries).
 The set paths are out of line, so collections that never fill the stacks run the same code as before
-(inlined, `PageSet.add` slowed kt `cyclic_garbage` by 7-12%). Zig `perceus` peak RSS: kt `big_live_churn`
-145 → 131 MiB, `live_heap_churn` 23.7 → 23.0 MiB, zig `cycles` 55 → 44 MiB.
+(inlined, `PageSet.add` slowed kt `cyclic_garbage` by 7-12%), and the passes the set walks call are forced
+inline (`CC_PASS` in C: as second callers LLVM outlined them, +30% pause time on kt `cyclic_garbage`).
+Zig `perceus` peak RSS: kt `big_live_churn` 145 → 131 MiB, `live_heap_churn` 23.7 → 23.0 MiB, zig `cycles`
+55 → 44 MiB; C `perceus`: kt `big_live_churn` 156 → 119 MiB, `live_heap_churn` 24.5 → 22.4 MiB, C `ops`
+5.8 → 5.4 MiB.
 
 An ArrayList/HashMap field of a traced object is traversed only from its owner and only while its count is
 1 (sole ownership). Every traced object that stores the collection in a field is recorded as a holder
@@ -212,13 +216,13 @@ would re-trace the same large graph. `rt_gc_collect` and program exit run withou
 A step is minor or major with the generation rules of section 5 (same constants, `CC_GENERATIONS 1`): each
 slice of a minor step stops at old objects and defers its old roots, and its live roots if it reached an old
 object; a major step takes the deferred roots with the new ones, in budgeted slices like any step, and only
-a major step that finished updates the major pacing. The deferred roots stay in the step's own buffer (a
-slice moves its kept roots to the front, the deferred ones are compacted after it), which then merges into
-the deferred set (the larger buffer absorbs the smaller), so a root is never held in two buffers: with
-every live object buffered (`ops`), the deferred set and the root buffer together hold what the single
-buffer held before. `rt_gc_collect` and program exit run major steps only. kt `big_live_churn` 2.1 s →
-0.42 s (pause p50 41 ms → 0.1 ms), `live_heap_churn` 0.22 → 0.13 s; peak RSS +7% on `big_live_churn`
-and +8% on C `ops` (8 bytes per deferred root).
+a major step that finished updates the major pacing. The deferred roots are a bitmap set, as in `perceus`
+(section 5), and so is the garbage list past 512 KiB: a minor slice defers its roots into the set, an
+unbounded major slice walks the set in place, and a bounded major step slices the set first (up to 64
+roots taken out of it per slice, with a cursor kept over the step; the roots it does not reach stay
+deferred). `rt_gc_collect` and program exit run major steps only. kt `big_live_churn` 2.1 s → 0.42 s
+(pause p50 41 ms → 0.1 ms), `live_heap_churn` 0.22 → 0.13 s; with the set, peak RSS of kt
+`big_live_churn` 159 → 121 MiB, `live_heap_churn` 24.8 → 23.2 MiB, C `ops` 6.1 → 5.2 MiB.
 
 ## 7. Epoch collector (deferred RC, background cycle collection)
 
