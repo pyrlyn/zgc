@@ -506,6 +506,27 @@ pub inline fn rtFreeTrace(p: ?*anyopaque, size: i64) void {
     if (p) |q| trace_pool.free(q, size);
 }
 
+/// Collector metadata from the tracing region (incremental's root-buffer and cycle-set bitmap pages).
+/// Same memory as `rtAllocTrace`, but not a program object: `--leak-check` (`rt_leak_obj`) and the
+/// region's object counters do not count it, so a set page that outlives the last object is not
+/// reported as a leaked object. Free with `metaFreeTrace`.
+pub inline fn metaAllocTrace(size: i64) *anyopaque {
+    if (RT_LEAKCHECK) {
+        mallocGrow(size);
+        return rgTag(host.malloc(@as(usize, @intCast(size)) + RG_PREFIX), RG_TRACE);
+    }
+    return rtAllocTrace(size);
+}
+
+pub inline fn metaFreeTrace(p: *anyopaque, size: i64) void {
+    if (RT_LEAKCHECK) {
+        malloc_live -= @intCast(size);
+        host.free(rgRaw(p, RG_TRACE));
+        return;
+    }
+    rtFreeTrace(p, size);
+}
+
 // Without the pool (-Dleakcheck, -Dplain-malloc) the tracing region still reports its growth in pages
 // of the live bytes' high-water mark: the incremental collector starts major cycles and frees dead
 // deferred roots on `grow_hook` and `debugPoolPages`, and would otherwise never do so in these modes.
