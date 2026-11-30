@@ -155,6 +155,10 @@ of a million live objects was a pause of 170-340 ms, whatever the budget. The po
   again, for the next cycle.
 - **Bitmaps.** The root buffer and the two sets of a cycle are bitmaps, one bit per 8 bytes of
   the 16 KiB pages they cover (1.6% of the objects' memory at most), not 8 bytes per object.
+  Their pages come from the tracing region through `regions.metaAllocTrace`: collector metadata,
+  not program objects, so `--leak-check` (`rt_leak_obj`) does not count them. A set keeps its
+  pages while empty, so counting them reported objects live at exit
+  (`tests/kt/cycles_collection_shared`, `cycles_map_overwrite`).
 - **Pacing.** A step runs for `KX_GC_BUDGET_US` (500 µs) once `threshold` roots are buffered,
   then every 64 new roots while the cycle is unfinished. The program gets at least as long as the
   step took; less as the buffer fills, and nothing from one threshold on, so garbage cannot be
