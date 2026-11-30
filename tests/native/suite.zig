@@ -957,6 +957,7 @@ fn steppedStress(units: usize, live_max: usize, iters: usize) void {
     gc.rt_gc_collect();
     gc.debugSetStepUnits(units);
     const bad0 = tri_bad;
+    const leak0 = leak_live;
     var rnd: u64 = @as(u64, 0x9e3779b97f4a7c15) *% (units + 1);
     for (0..iters) |it| {
         rnd = rnd *% 6364136223846793005 +% 1442695040888963407;
@@ -1057,6 +1058,11 @@ fn steppedStress(units: usize, live_max: usize, iters: usize) void {
     check(tri_live == 0, "stepped stress: every object freed");
     check(tri_bad == bad0, "stepped stress: no object freed twice or while reachable");
     check(gc.debugHeldDead() == 0, "stepped stress: no freed memory kept after the last cycle");
+    // The collector's own sets (root buffer, deferred roots: bitmap pages from the tracing region)
+    // are not program objects: --leak-check must not report them live (zkotlin tests/kt
+    // cycles_collection_shared reported 192 objects live, cycles_map_overwrite 1).
+    if (leak_live != leak0) std.debug.print("leak-check live delta {d}\n", .{leak_live - leak0});
+    check(leak_live == leak0, "stepped stress: --leak-check counts nothing live once every object is freed");
     gc.debugSetStepUnits(0);
 }
 
@@ -1260,6 +1266,9 @@ pub fn main() u8 {
     return 0;
 }
 
+/// Objects `--leak-check` counts live (`-Dleakcheck` builds call this on every object allocation and
+/// free; other builds never do, and it stays 0).
+var leak_live: i64 = 0;
 export fn rt_leak_obj(delta: i64) callconv(.c) void {
-    _ = delta;
+    leak_live += delta;
 }

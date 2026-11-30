@@ -80,7 +80,7 @@ pub const PageSet = struct {
         }
         // The pool may come back here for memory (`onGrow`): not for a cycle, this set is in pieces.
         growing = true;
-        const map: *Bits = @ptrCast(@alignCast(regions.rtAllocTrace(SET_BYTES)));
+        const map: *Bits = @ptrCast(@alignCast(regions.metaAllocTrace(SET_BYTES)));
         growing = false;
         map.* = @splat(0);
         self.keys[self.len] = key;
@@ -108,7 +108,7 @@ pub const PageSet = struct {
 
     pub fn clear(self: *PageSet) void {
         var e: usize = 0;
-        while (e < self.len) : (e += 1) regions.rtFreeTrace(self.maps[e], SET_BYTES);
+        while (e < self.len) : (e += 1) regions.metaFreeTrace(self.maps[e], SET_BYTES);
         if (self.cap != 0) {
             host.free(@ptrCast(self.keys));
             host.free(@ptrCast(self.maps));

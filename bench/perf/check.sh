@@ -15,9 +15,8 @@ HOST="$ROOT/artifacts/c-baseline/host/kx_runtime_host.c"
 OUT="$ROOT/zig-out/perf-check"
 rm -rf "$OUT"; mkdir -p "$OUT"
 fail=0
-# Failures already present on main 5180e36 (Zig incremental leaves objects live at exit in these two
-# programs under --leak-check). Reported as KNOWN, not counted; a pass is reported as PASS.
-KNOWN_FAILS="|kt-zig-leaks incremental cycles_collection_shared|kt-zig-leaks incremental cycles_map_overwrite|"
+# Failures to report as KNOWN instead of FAIL ("|label|label|"); none.
+KNOWN_FAILS=""
 pass() { echo "PASS $*"; }
 bad() {
   case "$KNOWN_FAILS" in *"|$*|"*) echo "KNOWN-FAIL $* (pre-existing on main)"; return;; esac
