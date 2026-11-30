@@ -20,6 +20,27 @@
 #error "define CC_CLAIM_SKIPS_BUFFERED (0 or 1) before including trial_deletion.inc"
 #endif
 
+// Generations (CC_GENERATIONS 1, perceus): an object ScanBlack restored is old (OLD_BIT). A minor
+// collection (cc_minor) stops at objects that were old when it started: MarkGray decrements the edge
+// to one but does not go into it, ScanBlack restores that edge without going into it either. An old
+// object then counts as referenced from outside, which only keeps more objects, so a minor collection
+// frees nothing live; what it cannot see is garbage that goes through an old object, which the
+// caller leaves to a major collection (cc_minor 0: the classic passes, over every root). The edges
+// from minor garbage to old objects stay decremented, as in a major collection, but nothing has
+// looked at those objects: they go on cc_lost, and release_lost frees the ones at zero and buffers
+// the others as possible roots.
+#ifndef CC_GENERATIONS
+#define CC_GENERATIONS 0
+#endif
+#define OLD_BIT (1ULL << 35)   /* restored by a collection (header bits 35-63 belong to the collector) */
+#define LOST_BIT (1ULL << 36)  /* on cc_lost */
+static int cc_minor;           /* the running collection stops at old objects */
+static int cc_hit_old;         /* ... and has reached one */
+static PtrStack cc_lost;       /* old objects minor garbage referenced */
+static inline int is_old(void *obj) { return (*header(obj) & OLD_BIT) != 0; }
+static inline int skips_old(void *obj) { return CC_GENERATIONS && cc_minor && is_old(obj); }
+static inline void promote(void *obj) { if (CC_GENERATIONS) *header(obj) |= OLD_BIT; }
+
 static PtrStack cc_work;      /* MarkGray / Scan / CollectWhite work list */
 static PtrStack cc_blacken;   /* ScanBlack work list (separate: scan_black runs inside scan) */
 static PtrStack cc_garbage;   /* garbage found by CollectWhite, freed by the caller */
@@ -34,7 +55,10 @@ static void mark_gray_claim(void *obj) {
 }
 /* MarkGray child visitor: trial-delete every internal reference, even to a queued child. */
 static void mark_gray_child(void *child) {
-    if (child && is_cyclic(child)) { (*header(child))--; mark_gray_claim(child); }
+    if (!child || !is_cyclic(child)) return;
+    (*header(child))--;
+    if (skips_old(child)) { cc_hit_old = 1; return; }
+    mark_gray_claim(child);
 }
 static void mark_gray(void *root) {
     size_t traced = 0;
@@ -52,10 +76,11 @@ static void mark_gray(void *root) {
 static void scan_black_child(void *child) {
     if (!child || !is_cyclic(child)) return;
     (*header(child))++;
-    if (color(child) != BLACK) { set_color(child, BLACK); stack_push(&cc_blacken, child); }
+    if (color(child) != BLACK && !skips_old(child)) { set_color(child, BLACK); promote(child); stack_push(&cc_blacken, child); }
 }
 static void scan_black(void *obj) {
     set_color(obj, BLACK);
+    promote(obj);
     stack_push(&cc_blacken, obj);
     while (cc_blacken.len) { void *x = stack_pop(&cc_blacken); vtab(x)->trav(x, scan_black_child); }
 }
@@ -91,8 +116,11 @@ static int collect_white_claim(void *obj) {
 }
 static void collect_white_child(void *child) {
     if (!child) return;
-    if (is_cyclic(child)) collect_white_claim(child);
-    else stack_push(&cc_acyclic, child);
+    if (!is_cyclic(child)) stack_push(&cc_acyclic, child);
+    else if (!collect_white_claim(child) && skips_old(child) && !(*header(child) & LOST_BIT)) {
+        *header(child) |= LOST_BIT;
+        stack_push(&cc_lost, child);
+    }
 }
 static void collect_white(void *root) {
     if (!collect_white_claim(root)) return;
@@ -110,6 +138,23 @@ static void collect_white(void *root) {
 static void release_acyclic_children(void) {
     while (cc_acyclic.len) { void *child = stack_pop(&cc_acyclic); vtab(child)->rel(child); }
 }
+#if CC_GENERATIONS
+/* After the garbage of a minor collection is freed: an object of cc_lost at zero is released through
+ * the normal RC path (it is old, so nothing of this collection points to it any more), any other one is
+ * a possible root. The live ones are buffered first: a release may reach them, and a buffered object is
+ * not freed under this list. One at zero is reachable from none of them. */
+static void release_lost(void) {
+    size_t dead = 0;
+    for (size_t i = 0; i < cc_lost.len; i++) {
+        void *obj = cc_lost.items[i];
+        *header(obj) &= ~LOST_BIT;
+        if (ref_count(obj) == 0) cc_lost.items[dead++] = obj;
+        else rt_cc_possible_root(obj);
+    }
+    for (size_t i = 0; i < dead; i++) { void *obj = cc_lost.items[i]; (*header(obj))++; vtab(obj)->rel(obj); }
+    cc_lost.len = 0;
+}
+#endif
 
 /* Adaptive trigger. CC_THRESHOLD buffered roots start a collection. A collection whose trial deletion
  * traced far more objects than it reclaimed (the roots were live, e.g. relinked list nodes in a cache)

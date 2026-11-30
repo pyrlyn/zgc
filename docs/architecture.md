@@ -33,7 +33,7 @@ Header word:
 | 0-31 | reference count (`KX_CNT_MASK`) | generated code (and the collector during trial deletion) |
 | 32-33 | color (`KX_COLOR_SHIFT`): BLACK 0, GRAY 1, WHITE 2, PURPLE 3 | collector; generated code sets PURPLE / BLACK |
 | 34 | buffered (`KX_BUF_BIT`): the object is in the root buffer | implementation only |
-| 35-63 | unused, must stay 0 | - |
+| 35-63 | owned by the collector; generated code keeps them (perceus: 35 old, 36 lost; epoch and the Zig incremental use their own) | implementation only |
 
 Color and buffered bits are meaningful only for *traced* objects (possibly cyclic classes).
 
@@ -134,6 +134,32 @@ Adaptive threshold: if a collection reclaimed less than 1/4 of what it traced (t
 relinked LRU nodes), the threshold doubles, up to 2^18; one that reclaimed at least half of what it traced
 halves it, down to 10 000, and one in between leaves it. (A reset to 10 000 after any productive collection
 re-traced a live structure behind the roots at 10k, 20k, 40k, ... roots: kt `live_heap_churn` ran 2x slower.)
+In `perceus` the threshold paces minor collections only (below).
+
+Generations (`perceus`, C and Zig; `CC_GENERATIONS` in `trial_deletion.inc`, off for `incremental`). An
+object `scan_black` restored is *old* (header bit 35). A **minor** collection takes the roots buffered since
+the last one and stops at objects that were old when it started: MarkGray decrements the edge to an old
+object but does not go into it, ScanBlack restores that edge without going into it. An old object thus
+counts as referenced from outside, which can only keep more objects alive, never free a live one. What a
+minor collection cannot see is garbage that goes through an old object, so its old roots, and its live
+roots when it reached an old object, stay buffered in a deferred set for the next **major** collection,
+which takes them with the new roots and runs the classic passes everywhere. Edges from minor garbage to old
+objects stay decremented, as in a major collection; those objects (header bit 36 while listed) are then
+released through the RC path if their count is zero, else buffered as possible roots. A major collection
+is due when
+- as many roots are deferred as 1/4 (`CC_MAJOR_TRACED_RATIO`) of what the last major collection traced
+  (10 000 at least), times a multiplier that an unproductive major collection (it reclaimed less than 1/4
+  of what it traced) doubles up to 4 (`CC_MAJOR_MULT_MAX`) and a productive one resets to 1; or
+- the tracing region has grown by half (`CC_MAJOR_GROWTH_RATIO`) since the last one, 1 MiB at least
+  (`CC_MAJOR_GROWTH_MIN`): a decrement of a buffered object does not reach the collector, so garbage behind
+  a deferred root only shows in the heap's growth. The pool checks this before it takes a slab
+  (`RG_TRACE_GROW_HOOK` in `regions.inc`, `regions.grow_hook` in Zig). With `--leak-check` or
+  `--alloc malloc` the C tracing region has no pool, and only the first rule applies.
+
+`rt_gc_collect` and program exit run major collections only, so the leak check stays exact. kt
+`big_live_churn` (2M live list nodes relinked): 36 collections each re-traced the list, 2.0 s → 0.4 s;
+`live_heap_churn` 0.26 → 0.10 s. The deferred set costs 8 bytes per deferred root (peak RSS +4-8% on those
+benches).
 
 An ArrayList/HashMap field of a traced object is traversed only from its owner and only while its count is
 1 (sole ownership). Every traced object that stores the collection in a field is recorded as a holder

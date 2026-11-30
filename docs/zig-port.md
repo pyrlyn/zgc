@@ -139,7 +139,9 @@ of a million live objects was a pause of 170-340 ms, whatever the budget. The po
   at least). The second rule is what bounds garbage that goes through old objects: a deferred
   root stays buffered, so later decrements of it never reach the collector, and only the heap's
   growth tells. The pool calls the collector before it takes a page it has no stock for
-  (`regions.grow_hook`).
+  (`regions.grow_hook`). `perceus` (C and `src/perceus.zig`) now has minor and major collections on
+  the same idea, within the classic passes that do modify the counts: `docs/architecture.md` §5,
+  "Generations".
 - **Dead deferred roots.** A buffered object whose count reaches zero is left to the collector
   (`kxgc.h`). In the deferred set it would wait for a major cycle, so the set is gone through
   when the pool has grown by 32 bytes per deferred root (256 KiB at least): one header read per

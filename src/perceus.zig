@@ -14,6 +14,41 @@ var cc_roots = obj.PtrStack{};
 var cc_running: bool = false;
 var gc_stats = kx.Stats{};
 
+/// Generations (perceus/gc.c): a collection is minor unless a major one is due. A minor collection takes
+/// the roots buffered since the last one and stops at old objects; its old roots, and its live roots if it
+/// reached an old object, stay buffered in `cc_deferred` for the next major collection, which takes them
+/// with the new roots and goes everywhere. A major collection is due when as many roots are deferred as
+/// 1 / CC_MAJOR_TRACED_RATIO of what the last major one traced (CC_THRESHOLD at least), times
+/// `cc_major_mult` (doubled up to CC_MAJOR_MULT_MAX by a major collection that reclaimed less than
+/// 1 / CC_PRODUCTIVE_RATIO of what it traced, reset to 1 by a productive one), or when the pool
+/// has grown by 1 / CC_MAJOR_GROWTH_RATIO since (CC_MAJOR_GROWTH_MIN pages at least): a decrement of a
+/// buffered object does not reach the collector, so garbage behind a deferred root shows only in the
+/// heap's growth. The pool checks before it takes a page (`regions.grow_hook`). rt_gc_collect runs major
+/// collections only.
+const CC_MAJOR_TRACED_RATIO: usize = 4;
+const CC_MAJOR_GROWTH_RATIO: usize = 2;
+/// Pool pages (16 KiB): 1 MiB.
+const CC_MAJOR_GROWTH_MIN: usize = 64;
+const CC_MAJOR_MULT_MAX: usize = 4;
+var cc_major_mult: usize = 1;
+var cc_deferred = obj.PtrStack{};
+var cc_force_major: bool = false;
+/// Objects the last major collection traced, and the pool's pages after it.
+var cc_major_traced: usize = 0;
+var cc_major_pages: usize = 0;
+
+fn growDue() bool {
+    const grown = regions.debugPoolPages() -| cc_major_pages;
+    return grown >= @max(CC_MAJOR_GROWTH_MIN, cc_major_pages / CC_MAJOR_GROWTH_RATIO);
+}
+fn majorDue() bool {
+    if (cc_deferred.len == 0) return false;
+    return cc_deferred.len >= @max(td_mod.CC_THRESHOLD, cc_major_traced / CC_MAJOR_TRACED_RATIO) * cc_major_mult or growDue();
+}
+fn onGrow() void {
+    if (!cc_running and host.rt_rel_draining == 0 and majorDue()) collectCycles();
+}
+
 pub export fn rt_alloc(size: i64) ?*anyopaque {
     return regions.rtAlloc(size);
 }
@@ -76,6 +111,10 @@ fn markRoots(roots: *obj.PtrStack, n: usize) usize {
     while (i < n) : (i += 1) {
         const root = roots.at(i).?;
         if (obj.color(root) == obj.PURPLE and obj.refCount(root) > 0) {
+            if (td.minor and td_mod.isOld(root)) {
+                cc_deferred.push(root); // stays buffered
+                continue;
+            }
             td.markGray(root);
             roots.set(kept, root);
             kept += 1;
@@ -110,16 +149,38 @@ fn freeGarbage() usize {
     return freed;
 }
 
+/// A live root of a minor collection that reached an old object goes to `cc_deferred` (scanBlack made it
+/// old) and keeps its buffered bit; any other root lets go of it. Returns whether the root stays buffered.
+fn releaseRoot(root: *anyopaque) bool {
+    if (td.hit_old and obj.color(root) == obj.BLACK) {
+        obj.setColor(root, obj.PURPLE);
+        cc_deferred.push(root);
+        return true;
+    }
+    obj.clearBuffered(root);
+    return false;
+}
+
 fn collectCycles() void {
-    if (cc_running or cc_roots.len == 0) return;
+    if (cc_running) return;
+    const major = cc_force_major or majorDue();
+    if (cc_roots.len == 0 and !(major and cc_deferred.len != 0)) return;
     cc_running = true;
+    regions.grow_hook = onGrow; // deferred roots, which it looks for, come from a collection
     const start = host.rt_nanos();
     // This collection's roots are cc_roots[0..n). Roots buffered while it runs are appended after
     // them and kept for the next one, in the same buffer. C moves them to a fresh buffer, which then
     // regrew from its initial capacity to the threshold (a realloc and copy per doubling) every time.
     const roots = &cc_roots;
+    if (major) {
+        for (cc_deferred.items[0..cc_deferred.len]) |r| roots.push(r);
+        cc_deferred.deinit();
+        cc_deferred = .{};
+    }
     const n = roots.len;
     td.traced = 0;
+    td.minor = !major;
+    td.hit_old = false;
     td.activate();
     td.record = true;
     const kept = markRoots(roots, n);
@@ -127,21 +188,28 @@ fn collectCycles() void {
     if (td_mod.GRAY_RECORD_MAX == null or td.record) {
         // Every gray object is in td.gray: scan and collect walk that list instead of re-tracing from the roots.
         td.scanGray();
-        while (i < kept) : (i += 1) obj.clearBuffered(roots.at(i).?);
+        while (i < kept) : (i += 1) _ = releaseRoot(roots.at(i).?);
         td.collectGray();
     } else {
         while (i < kept) : (i += 1) td.scan(roots.at(i).?);
         i = 0;
         while (i < kept) : (i += 1) {
-            obj.clearBuffered(roots.at(i).?);
-            td.collectWhite(roots.at(i).?);
+            if (!releaseRoot(roots.at(i).?)) td.collectWhite(roots.at(i).?);
         }
     }
     const reclaimed = freeGarbage();
+    td.releaseLost(rt_cc_possible_root);
     const late = roots.len - n;
     @memmove(roots.items[0..late], roots.items[n..roots.len]);
     roots.len = late;
-    td.adaptThreshold(reclaimed);
+    if (major) {
+        cc_major_traced = td.traced;
+        cc_major_pages = regions.debugPoolPages();
+        if (reclaimed * td_mod.CC_PRODUCTIVE_RATIO >= td.traced) {
+            cc_major_mult = 1;
+        } else if (cc_major_mult < CC_MAJOR_MULT_MAX) cc_major_mult *= 2;
+    } else td.adaptThreshold(reclaimed); // the threshold paces minor collections
+    td.minor = false;
     // A drain (no collection while it runs) or a threshold since lowered can leave the buffer far
     // larger than the next collection needs: free it, as C does after every collection.
     if (roots.cap > 2 * @max(td.threshold, late) + obj.PTR_STACK_INITIAL_CAPACITY) {
@@ -154,11 +222,14 @@ fn collectCycles() void {
     gc_stats.reclaimed += @intCast(reclaimed);
     obj.statsAddPause(&gc_stats, host.rt_nanos() - start);
     cc_running = false;
-    if (cc_roots.len >= td.threshold) collectCycles();
+    if (cc_roots.len >= td.threshold or majorDue()) collectCycles();
 }
 
 pub export fn rt_gc_collect() void {
-    while (cc_roots.len != 0 and !cc_running) collectCycles();
+    if (cc_running) return;
+    cc_force_major = true;
+    while (cc_roots.len != 0 or cc_deferred.len != 0) collectCycles();
+    cc_force_major = false;
 }
 pub export fn rt_gc_name() [*:0]const u8 {
     return "perceus";

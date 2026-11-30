@@ -41,6 +41,19 @@ pub const CC_PRODUCTIVE_RATIO: usize = 4;
 /// until the threshold was back (kt live_heap_churn: 0.52 s, 0.26 s halving).
 pub const CC_SHRINK_RATIO: usize = 2;
 
+/// Generations (`common/trial_deletion.inc`, CC_GENERATIONS): an object scanBlack restored is old. A minor
+/// collection (`minor`) stops at objects that were old when it started: markGray decrements the edge to
+/// one without going into it, scanBlack restores the edge without going into it. Edges from minor garbage
+/// to old objects stay decremented; those objects go on `lost`, and releaseLost frees the ones at zero
+/// and buffers the others as possible roots. perceus.zig defers the old roots, and the live roots of a
+/// minor collection that reached an old object, to a major one (`minor` false: the classic passes).
+pub const OLD_BIT: u64 = 1 << 35;
+/// On `lost` (header bits 35-63 belong to the collector).
+pub const LOST_BIT: u64 = 1 << 36;
+pub inline fn isOld(o: *anyopaque) bool {
+    return obj.header(o).* & OLD_BIT != 0;
+}
+
 pub fn TrialDeletion(comptime claim_skips_buffered: bool) type {
     return struct {
         const Self = @This();
@@ -55,6 +68,11 @@ pub fn TrialDeletion(comptime claim_skips_buffered: bool) type {
         record: bool = false,
         traced: usize = 0,
         threshold: usize = CC_THRESHOLD,
+        /// The running collection stops at old objects, and `hit_old`: it has reached one.
+        minor: bool = false,
+        hit_old: bool = false,
+        /// Old objects that minor garbage referenced (LOST_BIT set), for releaseLost.
+        lost: obj.PtrStack = .{},
 
         /// C visitors close over file-scope stacks; Zig visitors are C pointers.
         /// A plain global like C's statics (the synchronous collectors run on the mutator
@@ -95,13 +113,22 @@ pub fn TrialDeletion(comptime claim_skips_buffered: bool) type {
             if (child) |ch| {
                 if (obj.isCyclic(ch)) {
                     obj.header(ch).* -= 1;
+                    if (self.skipsOld(ch)) {
+                        self.hit_old = true;
+                        return;
+                    }
                     self.markGrayClaim(ch);
                 }
             }
         }
 
+        inline fn skipsOld(self: *Self, o: *anyopaque) bool {
+            return self.minor and isOld(o);
+        }
+
         pub fn scanBlack(self: *Self, o: *anyopaque) void {
             obj.setColor(o, obj.BLACK);
+            obj.header(o).* |= OLD_BIT;
             self.blacken.push(o);
             while (self.blacken.len != 0) {
                 const x = self.blacken.pop().?;
@@ -116,8 +143,9 @@ pub fn TrialDeletion(comptime claim_skips_buffered: bool) type {
             const ch = child orelse return;
             if (!obj.isCyclic(ch)) return;
             obj.header(ch).* += 1;
-            if (obj.color(ch) != obj.BLACK) {
+            if (obj.color(ch) != obj.BLACK and !self.skipsOld(ch)) {
                 obj.setColor(ch, obj.BLACK);
+                obj.header(ch).* |= OLD_BIT;
                 self.blacken.push(ch);
             }
         }
@@ -173,7 +201,7 @@ pub fn TrialDeletion(comptime claim_skips_buffered: bool) type {
         inline fn collectWhiteVisit(self: *Self, child: ?*anyopaque) void {
             const ch = child orelse return;
             if (obj.isCyclic(ch)) {
-                _ = self.collectWhiteClaim(ch);
+                if (!self.collectWhiteClaim(ch)) self.lose(ch);
             } else {
                 self.acyclic.push(ch);
             }
@@ -219,7 +247,38 @@ pub fn TrialDeletion(comptime claim_skips_buffered: bool) type {
         }
         inline fn acyclicVisit(self: *Self, child: ?*anyopaque) void {
             const ch = child orelse return;
-            if (!obj.isCyclic(ch)) self.acyclic.push(ch);
+            if (!obj.isCyclic(ch)) self.acyclic.push(ch) else if (obj.color(ch) != obj.WHITE) self.lose(ch);
+        }
+
+        /// A cyclic child of garbage that is not garbage: in a minor collection an old one goes on `lost`.
+        inline fn lose(self: *Self, ch: *anyopaque) void {
+            if (!self.skipsOld(ch) or obj.header(ch).* & LOST_BIT != 0) return;
+            obj.header(ch).* |= LOST_BIT;
+            self.lost.push(ch);
+        }
+
+        /// After the garbage of a minor collection is freed: an object of `lost` at zero is released through
+        /// the normal RC path (it is old, so nothing of this collection points to it any more), any other one
+        /// is a possible root. The live ones are buffered first: a release may reach them, and a buffered
+        /// object is not freed under this list. One at zero is reachable from none of them.
+        pub fn releaseLost(self: *Self, possible_root: *const fn (?*anyopaque) callconv(.c) void) void {
+            var dead: usize = 0;
+            var i: usize = 0;
+            while (i < self.lost.len) : (i += 1) {
+                const o = self.lost.at(i).?;
+                obj.header(o).* &= ~LOST_BIT;
+                if (obj.refCount(o) == 0) {
+                    self.lost.set(dead, o);
+                    dead += 1;
+                } else possible_root(o);
+            }
+            i = 0;
+            while (i < dead) : (i += 1) {
+                const o = self.lost.at(i).?;
+                obj.header(o).* += 1;
+                if (obj.vtab(o).rel) |rel| rel(o);
+            }
+            self.lost.len = 0;
         }
 
         pub fn releaseAcyclicChildren(self: *Self) void {
