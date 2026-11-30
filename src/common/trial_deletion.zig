@@ -2,6 +2,7 @@
 const host = @import("host");
 const obj = @import("object.zig");
 const regions = @import("regions.zig");
+const page_set = @import("page_set.zig");
 const builtin = @import("builtin");
 
 pub const CC_THRESHOLD: usize = 10000;
@@ -32,7 +33,14 @@ inline fn forChildren(self: anytype, o: *anyopaque, comptime visit: anytype, cb:
 /// 512 KiB keeps native peak RSS where it was without the record on huge live graphs (bench bigheap). Unbounded
 /// on wasm (no RSS budget there, and the record is where most of its cycles/bigheap gain is), which also drops the
 /// root-tracing fallback from wasm modules.
-pub const GRAY_RECORD_MAX: ?usize = if (builtin.cpu.arch.isWasm()) null else (512 << 10) / @sizeOf(usize);
+/// The limit is PtrStack's capacity at a 512 KiB block: at 512 KiB / 8 the record grew to a 1 MiB block for its last
+/// four entries.
+pub const GRAY_RECORD_MAX: ?usize = if (builtin.cpu.arch.isWasm()) null else ((512 << 10) - obj.ALLOC_SLACK) / @sizeOf(usize);
+/// Garbage objects a collection lists in a stack (8 bytes each, a 512 KiB block: PtrStack's capacity there) before the rest goes to a bitmap set
+/// (common/page_set.zig, about 1/64 of their memory): a stack is the faster of the two (kt cyclic_garbage, which
+/// frees ~16k objects per collection, 15% slower all in the set), but one collection that frees a large structure
+/// grew it to 8 bytes per object (perceus' exit collection of kt big_live_churn's 2M-node list: 16 MiB).
+pub const GARBAGE_STACK_MAX: usize = ((512 << 10) - obj.ALLOC_SLACK) / @sizeOf(usize);
 pub const CC_MAX_THRESHOLD: usize = 1 << 18;
 pub const CC_PRODUCTIVE_RATIO: usize = 4;
 /// A collection that reclaimed at least 1 / CC_SHRINK_RATIO of what it traced halves the threshold (perceus;
@@ -40,6 +48,26 @@ pub const CC_PRODUCTIVE_RATIO: usize = 4;
 /// productive collection (C) re-traced a live structure behind the roots at 10000, 20000, 40000, ... roots
 /// until the threshold was back (kt live_heap_churn: 0.52 s, 0.26 s halving).
 pub const CC_SHRINK_RATIO: usize = 2;
+/// Below CC_THRESHOLD (`common/trial_deletion.inc`): the threshold starts at CC_MIN_THRESHOLD and may halve
+/// down to it only after a "pure" collection, one where at most 1 / CC_PURE_RATIO of what it traced was live;
+/// any other outcome puts it back to CC_THRESHOLD at least. Every buffered root of short-lived cyclic garbage
+/// holds its garbage until the collection, and the collection's garbage list one entry per object, so the
+/// threshold bounds that memory (kt cyclic_garbage). Collections that trace live data keep the CC_THRESHOLD
+/// floor (a lower one for them: kt live_heap_churn +20% time in C).
+pub const CC_MIN_THRESHOLD: usize = CC_THRESHOLD / 4;
+pub const CC_PURE_RATIO: usize = 8;
+
+/// The minor root threshold after a collection that traced `traced` objects and reclaimed `reclaimed`
+/// (perceus' TrialDeletion.adaptThreshold, incremental.zig's cycles).
+pub fn nextThreshold(threshold: usize, traced: usize, reclaimed: usize) usize {
+    const live = traced -| reclaimed;
+    const floor = if (live * CC_PURE_RATIO <= traced) CC_MIN_THRESHOLD else CC_THRESHOLD;
+    var t = threshold;
+    if (reclaimed * CC_PRODUCTIVE_RATIO < traced) {
+        if (t < CC_MAX_THRESHOLD) t *= 2;
+    } else if (reclaimed * CC_SHRINK_RATIO >= traced) t /= 2;
+    return @max(floor, t);
+}
 
 /// Generations (`common/trial_deletion.inc`, CC_GENERATIONS): an object scanBlack restored is old. A minor
 /// collection (`minor`) stops at objects that were old when it started: markGray decrements the edge to
@@ -60,14 +88,17 @@ pub fn TrialDeletion(comptime claim_skips_buffered: bool) type {
 
         work: obj.PtrStack = .{},
         blacken: obj.PtrStack = .{},
+        /// What collectWhite / collectGray found garbage, freed by the caller once the collection is done: the
+        /// first GARBAGE_STACK_MAX objects in `garbage`, the rest in `garbage_set`.
         garbage: obj.PtrStack = .{},
+        garbage_set: page_set.PageSet = .{},
         acyclic: obj.PtrStack = .{},
         /// Every object markGray colored gray, in visit order (perceus: scanGray / collectGray walk it instead of
         /// the graph). Empty when record is false; markGray clears record when the set outgrows GRAY_RECORD_MAX.
         gray: obj.PtrStack = .{},
         record: bool = false,
         traced: usize = 0,
-        threshold: usize = CC_THRESHOLD,
+        threshold: usize = CC_MIN_THRESHOLD,
         /// The running collection stops at old objects, and `hit_old`: it has reached one.
         minor: bool = false,
         hit_old: bool = false,
@@ -175,6 +206,20 @@ pub fn TrialDeletion(comptime claim_skips_buffered: bool) type {
             }
         }
 
+        /// The stack's capacity check is the only test on the fast path: a separate length limit and `PageSet.add`
+        /// inlined into the collect loops made every collection slower (kt cyclic_garbage +7%), also those that
+        /// never fill the stack.
+        inline fn addGarbage(self: *Self, o: *anyopaque) void {
+            if (self.garbage.len == self.garbage.cap and self.garbage.cap >= GARBAGE_STACK_MAX) {
+                @branchHint(.unlikely);
+                return self.spillGarbage(o);
+            }
+            self.garbage.push(o);
+        }
+        noinline fn spillGarbage(self: *Self, o: *anyopaque) void {
+            self.garbage_set.add(o);
+        }
+
         inline fn collectWhiteClaim(self: *Self, o: *anyopaque) bool {
             if (obj.color(o) != obj.WHITE) return false;
             if (claim_skips_buffered and obj.isBuffered(o)) return false;
@@ -190,7 +235,7 @@ pub fn TrialDeletion(comptime claim_skips_buffered: bool) type {
                 const o = self.work.pop().?;
                 forChildren(self, o, collectWhiteVisit, collectWhiteChild);
                 regions.visit(o);
-                self.garbage.push(o);
+                self.addGarbage(o);
             }
             host.rt_trav_mode = 0; // RT_TRAV_SCAN
         }
@@ -236,7 +281,7 @@ pub fn TrialDeletion(comptime claim_skips_buffered: bool) type {
                 obj.setColor(o, obj.BLACK);
                 forChildren(self, o, acyclicVisit, acyclicChild);
                 regions.visit(o);
-                self.garbage.push(o);
+                self.addGarbage(o);
             }
             host.rt_trav_mode = 0; // RT_TRAV_SCAN
             self.gray.len = 0;
@@ -289,11 +334,7 @@ pub fn TrialDeletion(comptime claim_skips_buffered: bool) type {
         }
 
         pub fn adaptThreshold(self: *Self, reclaimed: usize) void {
-            if (reclaimed * CC_PRODUCTIVE_RATIO < self.traced) {
-                if (self.threshold < CC_MAX_THRESHOLD) self.threshold *= 2;
-            } else if (reclaimed * CC_SHRINK_RATIO >= self.traced) {
-                self.threshold = @max(CC_THRESHOLD, self.threshold / 2);
-            }
+            self.threshold = nextThreshold(self.threshold, self.traced, reclaimed);
         }
     };
 }

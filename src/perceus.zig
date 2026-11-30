@@ -5,6 +5,7 @@ const host = @import("host");
 const regions = @import("common/regions.zig");
 const obj = @import("common/object.zig");
 const td_mod = @import("common/trial_deletion.zig");
+const page_set = @import("common/page_set.zig");
 
 pub const name = "perceus";
 pub const caps = .{ .cycles = true, .precise = true, .asan = true, .deferred = false };
@@ -18,7 +19,10 @@ var gc_stats = kx.Stats{};
 /// Generations (perceus/gc.c): a collection is minor unless a major one is due. A minor collection takes
 /// the roots buffered since the last one and stops at old objects; its old roots, and its live roots if it
 /// reached an old object, stay buffered in `cc_deferred` for the next major collection, which takes them
-/// with the new roots and goes everywhere. A major collection is due when as many roots are deferred as
+/// with the new roots and goes everywhere. `cc_deferred` is a bitmap set (common/page_set.zig: about one bit
+/// per 8 bytes of the objects' pages, where a root stack took 8 bytes per root: kt big_live_churn defers
+/// its 2M-node live list) that the major collection walks in place: a deferred root is buffered and not in
+/// `cc_roots`, so it is in neither twice, and its memory stays until the major collection takes it. A major collection is due when as many roots are deferred as
 /// 1 / CC_MAJOR_TRACED_RATIO of what the last major one traced (CC_THRESHOLD at least), times
 /// `cc_major_mult` (doubled up to CC_MAJOR_MULT_MAX by a major collection that reclaimed less than
 /// 1 / CC_PRODUCTIVE_RATIO of what it traced, reset to 1 by a productive one), or when the pool
@@ -31,8 +35,13 @@ const CC_MAJOR_GROWTH_RATIO: usize = 2;
 /// Pool pages (16 KiB): 1 MiB.
 const CC_MAJOR_GROWTH_MIN: usize = 64;
 const CC_MAJOR_MULT_MAX: usize = 4;
+/// Roots past the deferral limit before it is due. At CC_MAJOR_MULT_MAX = CC_MAJOR_TRACED_RATIO the limit is
+/// what the last major collection traced, and live-data churn that touches every old object defers about that
+/// many roots (kt live_heap_churn: the 200k list): without headroom a few young roots more decided whether
+/// another major collection re-traced the list to reclaim < 1% (perceus/gc.c).
+const CC_MAJOR_HEADROOM: usize = td_mod.CC_THRESHOLD;
 var cc_major_mult: usize = 1;
-var cc_deferred = obj.PtrStack{};
+var cc_deferred = page_set.PageSet{};
 var cc_force_major: bool = false;
 /// Objects the last major collection traced, and the pool's pages after it.
 var cc_major_traced: usize = 0;
@@ -43,8 +52,8 @@ fn growDue() bool {
     return grown >= @max(CC_MAJOR_GROWTH_MIN, cc_major_pages / CC_MAJOR_GROWTH_RATIO);
 }
 fn majorDue() bool {
-    if (cc_deferred.len == 0) return false;
-    return cc_deferred.len >= @max(td_mod.CC_THRESHOLD, cc_major_traced / CC_MAJOR_TRACED_RATIO) * cc_major_mult or growDue();
+    if (cc_deferred.count == 0) return false;
+    return cc_deferred.count >= @max(td_mod.CC_THRESHOLD, cc_major_traced / CC_MAJOR_TRACED_RATIO) * cc_major_mult + CC_MAJOR_HEADROOM or growDue();
 }
 fn onGrow() void {
     if (!cc_running and host.rt_rel_draining == 0 and majorDue()) collectCycles();
@@ -113,10 +122,10 @@ fn markRoots(roots: *obj.PtrStack, n: usize) usize {
         const root = roots.at(i).?;
         if (obj.color(root) == obj.PURPLE and obj.refCount(root) > 0) {
             if (td.minor and td_mod.isOld(root)) {
-                cc_deferred.push(root); // stays buffered
+                deferRoot(root); // stays buffered
                 continue;
             }
-            td.markGray(root);
+            @call(.always_inline, TD.markGray, .{ &td, root }); // see deferredPass
             roots.set(kept, root);
             kept += 1;
         } else {
@@ -129,25 +138,77 @@ fn markRoots(roots: *obj.PtrStack, n: usize) usize {
     return kept;
 }
 
+/// Out of line: deferring is rare next to the roots markRoots and releaseRoot go through, and `PageSet.add`
+/// inlined into both loops made minor collections that defer nothing slower (kt cyclic_garbage).
+noinline fn deferRoot(root: *anyopaque) void {
+    cc_deferred.add(root);
+}
+
+/// MarkRoots over the deferred roots of a major collection: the live purple ones stay in the set and are
+/// mark-grayed; every other one leaves it and the buffer (freed if it died while buffered).
+fn markDeferred() void {
+    var c = page_set.Cursor{};
+    while (c.next(&cc_deferred)) |root| {
+        if (obj.color(root) == obj.PURPLE and obj.refCount(root) > 0) {
+            td.markGray(root);
+            continue;
+        }
+        cc_deferred.remove(root);
+        obj.clearBuffered(root);
+        if (obj.color(root) == obj.BLACK and obj.refCount(root) == 0) {
+            if (obj.vtab(root).freemem) |f| f(root);
+        }
+    }
+}
+
+/// ScanRoots (`scan`), and CollectRoots with (`collect`) or without (`release`, the gray record collects)
+/// collectWhite, over the deferred roots of a major collection. These are second callers of markGray, scan and
+/// collectWhite, which LLVM then left out of line in the root loops too: a call per root made every minor
+/// collection slower (kt cyclic_garbage, all minor: +12%), so collectCycles and markRoots inline them always.
+fn deferredPass(comptime pass: enum { scan, release, collect }) void {
+    var c = page_set.Cursor{};
+    while (c.next(&cc_deferred)) |r| switch (pass) {
+        .scan => td.scan(r),
+        .release => obj.clearBuffered(r),
+        .collect => {
+            obj.clearBuffered(r);
+            td.collectWhite(r);
+        },
+    };
+}
+
 fn freeGarbage() usize {
     td.releaseAcyclicChildren();
-    var i: usize = 0;
-    while (i < td.garbage.len) : (i += 1) {
-        const g = td.garbage.at(i).?;
-        if (td_mod.layout(g)) |lay| {
-            if (lay[2] == 0) continue; // @relo.C would release nothing
-        }
-        if (obj.vtab(g).relo) |relo| relo(g);
-    }
-    i = 0;
-    while (i < td.garbage.len) : (i += 1) {
-        const g = td.garbage.at(i).?;
-        // @free.C is rt_free_trace(g, size): with the layout's size the pool free is inlined here.
-        if (td_mod.layout(g)) |lay| freeTrace(g, lay[1]) else if (obj.vtab(g).freemem) |f| f(g);
-    }
-    const freed = td.garbage.len;
+    const spilled = td.garbage_set.count != 0;
+    for (td.garbage.items[0..td.garbage.len]) |g| reloGarbage(g.?);
+    if (spilled) garbageSetPass(.relo);
+    for (td.garbage.items[0..td.garbage.len]) |g| freeGarbageObject(g.?);
+    if (spilled) garbageSetPass(.free);
+    const freed = td.garbage.len + td.garbage_set.count;
     td.garbage.len = 0;
+    if (spilled) td.garbage_set.clear();
     return freed;
+}
+
+/// freeGarbage over the garbage past the stack (td_mod.GARBAGE_STACK_MAX), out of line like its filling.
+noinline fn garbageSetPass(comptime pass: enum { relo, free }) void {
+    var c = page_set.Cursor{};
+    while (c.next(&td.garbage_set)) |g| switch (pass) {
+        .relo => reloGarbage(g),
+        .free => freeGarbageObject(g),
+    };
+}
+
+inline fn reloGarbage(g: *anyopaque) void {
+    if (td_mod.layout(g)) |lay| {
+        if (lay[2] == 0) return; // @relo.C would release nothing
+    }
+    if (obj.vtab(g).relo) |relo| relo(g);
+}
+
+inline fn freeGarbageObject(g: *anyopaque) void {
+    // @free.C is rt_free_trace(g, size): with the layout's size the pool free is inlined here.
+    if (td_mod.layout(g)) |lay| freeTrace(g, lay[1]) else if (obj.vtab(g).freemem) |f| f(g);
 }
 
 /// A live root of a minor collection that reached an old object goes to `cc_deferred` (scanBlack made it
@@ -155,7 +216,7 @@ fn freeGarbage() usize {
 fn releaseRoot(root: *anyopaque) bool {
     if (td.hit_old and obj.color(root) == obj.BLACK) {
         obj.setColor(root, obj.PURPLE);
-        cc_deferred.push(root);
+        deferRoot(root);
         return true;
     }
     obj.clearBuffered(root);
@@ -165,7 +226,7 @@ fn releaseRoot(root: *anyopaque) bool {
 fn collectCycles() void {
     if (cc_running) return;
     const major = cc_force_major or majorDue();
-    if (cc_roots.len == 0 and !(major and cc_deferred.len != 0)) return;
+    if (cc_roots.len == 0 and !(major and cc_deferred.count != 0)) return;
     cc_running = true;
     regions.grow_hook = onGrow; // deferred roots, which it looks for, come from a collection
     const start = host.rt_nanos();
@@ -173,15 +234,6 @@ fn collectCycles() void {
     // them and kept for the next one, in the same buffer. C moves them to a fresh buffer, which then
     // regrew from its initial capacity to the threshold (a realloc and copy per doubling) every time.
     const roots = &cc_roots;
-    if (major) {
-        // The larger buffer takes the smaller one's roots: copying the deferred roots onto
-        // cc_roots kept both buffers at once (zig cycles: +5 MiB peak). No collection is running,
-        // so the order of the roots does not matter.
-        if (cc_deferred.len > roots.len) std.mem.swap(obj.PtrStack, roots, &cc_deferred);
-        for (cc_deferred.items[0..cc_deferred.len]) |r| roots.push(r);
-        cc_deferred.deinit();
-        cc_deferred = .{};
-    }
     const n = roots.len;
     td.traced = 0;
     td.minor = !major;
@@ -189,19 +241,26 @@ fn collectCycles() void {
     td.activate();
     td.record = true;
     const kept = markRoots(roots, n);
+    // A major collection also takes the deferred roots, walking the set in place (a minor one only adds
+    // to it): markDeferred leaves the live purple ones in it, and nothing is added until it is cleared.
+    if (major) markDeferred();
     var i: usize = 0;
     if (td_mod.GRAY_RECORD_MAX == null or td.record) {
         // Every gray object is in td.gray: scan and collect walk that list instead of re-tracing from the roots.
         td.scanGray();
         while (i < kept) : (i += 1) _ = releaseRoot(roots.at(i).?);
+        if (major) deferredPass(.release);
         td.collectGray();
     } else {
-        while (i < kept) : (i += 1) td.scan(roots.at(i).?);
+        while (i < kept) : (i += 1) @call(.always_inline, TD.scan, .{ &td, roots.at(i).? });
+        if (major) deferredPass(.scan);
         i = 0;
         while (i < kept) : (i += 1) {
-            if (!releaseRoot(roots.at(i).?)) td.collectWhite(roots.at(i).?);
+            if (!releaseRoot(roots.at(i).?)) @call(.always_inline, TD.collectWhite, .{ &td, roots.at(i).? });
         }
+        if (major) deferredPass(.collect);
     }
+    if (major) cc_deferred.clear(); // before the garbage, some of it deferred roots, is freed
     const reclaimed = freeGarbage();
     td.releaseLost(rt_cc_possible_root);
     const late = roots.len - n;
@@ -233,7 +292,7 @@ fn collectCycles() void {
 pub export fn rt_gc_collect() void {
     if (cc_running) return;
     cc_force_major = true;
-    while (cc_roots.len != 0 or cc_deferred.len != 0) collectCycles();
+    while (cc_roots.len != 0 or cc_deferred.count != 0) collectCycles();
     cc_force_major = false;
 }
 pub export fn rt_gc_name() [*:0]const u8 {

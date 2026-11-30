@@ -134,15 +134,15 @@ Adaptive threshold: if a collection reclaimed less than 1/4 of what it traced (t
 relinked LRU nodes), the threshold doubles, up to 2^18; one that reclaimed at least half of what it traced
 halves it, down to 10 000, and one in between leaves it. (A reset to 10 000 after any productive collection
 re-traced a live structure behind the roots at 10k, 20k, 40k, ... roots: kt `live_heap_churn` ran 2x slower.)
-In C `perceus` and C `incremental` the threshold starts at 2 500 (`CC_MIN_THRESHOLD`) and only a *pure*
+In `perceus` and `incremental` (C and Zig) the threshold starts at 2 500 (`CC_MIN_THRESHOLD`) and only a *pure*
 collection, one where at most 1/8 (`CC_PURE_RATIO`) of what it traced was live, may halve it below
 10 000; any other outcome puts it back to 10 000 at least. A root of short-lived cyclic garbage holds its
 garbage until the collection, and CollectWhite lists every garbage object, so on pure garbage the
-threshold bounds that memory (kt `cyclic_garbage`, 4 objects per root: perceus 4.4 → 2.8 MiB, incremental
-3.7 → 2.6 MiB; `live_heap_churn` incremental 33.5 → 24.8 MiB). Collections that trace live data keep the
+threshold bounds that memory (kt `cyclic_garbage`, 4 objects per root: C perceus 4.4 → 2.8 MiB, incremental
+3.7 → 2.6 MiB, Zig perceus 4.9 → 2.9 MiB, incremental 4.0 → 2.6 MiB; `live_heap_churn` C incremental
+33.5 → 24.8 MiB). Collections that trace live data keep the
 10 000 floor: a 2 500 floor for them cost `live_heap_churn` 20% time. More minor collections promote more
-young objects that are live at that moment (perceus `live_heap_churn` +6% peak RSS). The Zig collectors
-keep the 10 000 floor.
+young objects that are live at that moment (C perceus `live_heap_churn` +6% peak RSS).
 In `perceus` and C `incremental` the threshold paces minor collections only (below).
 
 Generations (`perceus`, C and Zig, and C `incremental`, section 6; `CC_GENERATIONS` in `trial_deletion.inc`). An
@@ -159,7 +159,7 @@ is due when
 - as many roots are deferred as 1/4 (`CC_MAJOR_TRACED_RATIO`) of what the last major collection traced
   (10 000 at least), times a multiplier that an unproductive major collection (it reclaimed less than 1/4
   of what it traced) doubles up to 4 (`CC_MAJOR_MULT_MAX`) and a productive one resets to 1, plus 10 000
-  roots of headroom in C (`CC_MAJOR_HEADROOM`): at the maximum multiplier the limit is what the last major
+  roots of headroom in C and in Zig `perceus` (`CC_MAJOR_HEADROOM`): at the maximum multiplier the limit is what the last major
   collection traced, and churn that touches every old object defers about that many roots, so without it a
   few young roots more decided whether another major collection re-traced the list (kt `live_heap_churn`:
   majors that reclaimed < 1%); or
@@ -171,10 +171,19 @@ is due when
 
 `rt_gc_collect` and program exit run major collections only, so the leak check stays exact. kt
 `big_live_churn` (2M live list nodes relinked): 36 collections each re-traced the list, 2.0 s → 0.4 s;
-`live_heap_churn` 0.26 → 0.10 s. The deferred set costs 8 bytes per deferred root (peak RSS +4-8% on those
-benches). A major collection hands the smaller of the root buffer and the deferred set to the larger one
-instead of always copying the deferred roots onto the root buffer, so the two never peak together (Zig: kt
-`big_live_churn` 176 → 152 MiB, `live_heap_churn` 30 → 25 MiB, zig `cycles` 62 → 58 MiB).
+`live_heap_churn` 0.26 → 0.10 s. In C the deferred set is a root stack, 8 bytes per deferred root (peak RSS
++4-8% on those benches); a major collection hands the smaller of the root buffer and the deferred set to the
+larger one instead of always copying the deferred roots onto the root buffer, so the two never peak together.
+Zig `perceus` keeps the deferred roots in a bitmap set instead (`src/common/page_set.zig`, Zig
+`incremental`'s sets: one bit per 8 bytes of the 16 KiB pages that hold a member, found through a hash
+table), which the major collection walks in place; a deferred root is buffered and not in the root buffer,
+so it is never in both. Its other per-object lists are bounded the same way: the garbage list of a
+collection is a stack up to a 512 KiB block (`GARBAGE_STACK_MAX`) and a bitmap set past it (the exit
+collection of kt `big_live_churn`'s 2M-node list grew a 16 MiB list), and the gray record stops at the
+capacity of a 512 KiB block (`GRAY_RECORD_MAX`; at 512 KiB / 8 it grew to a 1 MiB block for four entries).
+The set paths are out of line, so collections that never fill the stacks run the same code as before
+(inlined, `PageSet.add` slowed kt `cyclic_garbage` by 7-12%). Zig `perceus` peak RSS: kt `big_live_churn`
+145 → 131 MiB, `live_heap_churn` 23.7 → 23.0 MiB, zig `cycles` 55 → 44 MiB.
 
 An ArrayList/HashMap field of a traced object is traversed only from its owner and only while its count is
 1 (sole ownership). Every traced object that stores the collection in a field is recorded as a holder
