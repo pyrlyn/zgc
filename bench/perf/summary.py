@@ -19,10 +19,17 @@ MIB = 1024 * 1024
 
 
 def checked_path(path):
-    """A regular .tsv file written by bench/perf/run.sh."""
-    real = os.path.realpath(path)
-    if not real.endswith(".tsv") or not os.path.isfile(real):
-        sys.exit(f"not a .tsv result file: {path}")
+    """A .tsv result file under the current directory (the repository when run as documented).
+    The path is looked up among the files found there, so nothing outside it is opened."""
+    found = {}
+    for d, _, names in os.walk(os.getcwd()):
+        for name in names:
+            if name.endswith(".tsv"):
+                p = os.path.realpath(os.path.join(d, name))
+                found[p] = p
+    real = found.get(os.path.realpath(path))
+    if real is None:
+        sys.exit(f"not a .tsv result file under {os.getcwd()}: {path}")
     return real
 
 

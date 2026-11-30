@@ -27,8 +27,20 @@ NUMERIC_ARG = re.compile(r"^[0-9]+$")
 suite, bench, gc, size, run = sys.argv[1:6]
 if len(sys.argv) < 7:
     sys.exit("usage: measure.py <suite> <bench> <gc> <size> <run> <binary> [numeric args...]")
-exe = os.path.realpath(sys.argv[6])
-if os.path.commonpath([exe, BUILD_DIR]) != BUILD_DIR or not os.path.isfile(exe) or not os.access(exe, os.X_OK):
+def built_binaries():
+    """Executables under zig-out/, keyed by real path: the command is looked up here, so only a
+    binary this repository built can run."""
+    found = {}
+    for d, _, names in os.walk(BUILD_DIR):
+        for name in names:
+            p = os.path.realpath(os.path.join(d, name))
+            if os.access(p, os.X_OK):
+                found[p] = p
+    return found
+
+
+exe = built_binaries().get(os.path.realpath(sys.argv[6]))
+if exe is None:
     sys.exit(f"not a benchmark binary under {BUILD_DIR}: {sys.argv[6]}")
 bad = [a for a in sys.argv[7:] if not NUMERIC_ARG.match(a)]
 if bad:
