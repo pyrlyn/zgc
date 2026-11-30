@@ -222,17 +222,19 @@ pub export fn rt_alloc_trace(size: i64) ?*anyopaque {
 pub export fn rt_free_trace(p: ?*anyopaque, size: i64) void {
     freeTrace(p, size);
 }
+// host.malloc / host.calloc report a NULL for size 0, legal in C, as out of memory.
 pub export fn rt_gc_mem_alloc(n: usize) ?*anyopaque {
-    return host.malloc(n);
+    return host.memAlloc(n);
 }
 pub export fn rt_gc_mem_calloc(n: usize) ?*anyopaque {
-    return host.calloc(n);
+    return host.memCalloc(n);
 }
 pub export fn rt_gc_mem_realloc(p: ?*anyopaque, n: usize) ?*anyopaque {
-    // C realloc(p, 0) may free p and return NULL, which host.realloc reports as out of memory.
+    // realloc(p, 0) may free p and return NULL; this one hands back a block of its own, as the
+    // tests (tests/native/compact.zig) expect.
     if (n == 0) {
         host.free(p);
-        return host.malloc(0);
+        return host.memAlloc(0);
     }
     return host.realloc(p, n);
 }

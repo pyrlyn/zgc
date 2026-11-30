@@ -69,7 +69,11 @@ export function wasiImports({ args = [], env = {}, stdout = console.log, stderr 
     return bytes;
   };
 
+  // wasm i32 arguments arrive signed: a pointer past 2 GiB would be a negative offset, which
+  // DataView and TypedArray.set reject. Every pointer argument goes through `>>> 0`.
   const strings = (list, ptrs, buf) => {
+    ptrs >>>= 0;
+    buf >>>= 0;
     const view = dv(), mem = u8();
     for (const s of list) {
       view.setUint32(ptrs, buf, true);
@@ -80,8 +84,8 @@ export function wasiImports({ args = [], env = {}, stdout = console.log, stderr 
     return ESUCCESS;
   };
   const sizes = (list, countPtr, sizePtr) => {
-    dv().setUint32(countPtr, list.length, true);
-    dv().setUint32(sizePtr, list.reduce((n, s) => n + s.length, 0), true);
+    dv().setUint32(countPtr >>> 0, list.length, true);
+    dv().setUint32(sizePtr >>> 0, list.reduce((n, s) => n + s.length, 0), true);
     return ESUCCESS;
   };
 
@@ -90,10 +94,10 @@ export function wasiImports({ args = [], env = {}, stdout = console.log, stderr 
     args_sizes_get: (c, s) => sizes(argv, c, s),
     environ_get: (p, b) => strings(envv, p, b),
     environ_sizes_get: (c, s) => sizes(envv, c, s),
-    clock_res_get: (_id, out) => (dv().setBigUint64(out, resNs, true), ESUCCESS),
+    clock_res_get: (_id, out) => (dv().setBigUint64(out >>> 0, resNs, true), ESUCCESS),
     clock_time_get: (id, _precision, out) => {
-      if (id === 0) dv().setBigUint64(out, BigInt(Date.now()) * 1_000_000n, true);
-      else writeNowNs(dv(), out);
+      if (id === 0) dv().setBigUint64(out >>> 0, BigInt(Date.now()) * 1_000_000n, true);
+      else writeNowNs(dv(), out >>> 0);
       return ESUCCESS;
     },
     fd_write: (fd, iovs, iovsLen, nwritten) => {
@@ -115,6 +119,7 @@ export function wasiImports({ args = [], env = {}, stdout = console.log, stderr 
     },
     fd_fdstat_get: (fd, out) => {
       if (fd > 2) return EBADF;
+      out >>>= 0;
       const view = dv();
       for (let i = 0; i < 24; i++) view.setUint8(out + i, 0);
       view.setUint8(out, 2); // character device

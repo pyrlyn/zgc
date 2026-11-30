@@ -398,6 +398,9 @@ extern "c" fn fprintf(stream: ?*c_std.FILE, fmt: [*:0]const u8, ...) c_int;
 extern "c" fn fflush(stream: ?*c_std.FILE) c_int;
 
 fn ensureReport() void {
+    // A `zig build test` unit binary talks to the build runner over its test protocol, and Zig
+    // 0.17 fails such a run on any stderr output: the exit report made `-Dleakcheck` red.
+    if (builtin.is_test) return;
     if (report_registered) return;
     report_registered = true;
     _ = atexit(&reportAtExit);
@@ -555,25 +558,9 @@ pub fn debugPoolPages() usize {
     return pages.carved;
 }
 
-// C regions.inc: NULL is a valid result for n == 0 (malloc(0) / realloc(p, 0) may return
-// it); only a failed non-empty request is OutOfMemoryError.
-pub fn memAlloc(n: usize) ?*anyopaque {
-    const p = std.c.malloc(n);
-    if (p == null and n != 0) host.oom();
-    return p;
-}
-
-pub fn memCalloc(n: usize) ?*anyopaque {
-    const p = std.c.calloc(1, n);
-    if (p == null and n != 0) host.oom();
-    return p;
-}
-
-pub fn memRealloc(p: ?*anyopaque, n: usize) ?*anyopaque {
-    const q = std.c.realloc(p, n);
-    if (q == null and n != 0) host.oom();
-    return q;
-}
+pub const memAlloc = host.memAlloc;
+pub const memCalloc = host.memCalloc;
+pub const memRealloc = host.memRealloc;
 
 pub fn memFree(p: ?*anyopaque) void {
     host.free(p);

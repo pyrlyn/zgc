@@ -20,7 +20,9 @@ pub const caps = .{ .cycles = true, .precise = true, .asan = true, .deferred = t
 
 const PAGE_SHIFT = 16;
 const PAGE: usize = 1 << PAGE_SHIFT;
-const PAGE_BITS_LOG = 31;
+// 48-bit addresses. C (and this port until now) covered 47 bits, the x86_64 and macOS user space,
+// but Linux aarch64 maps user memory just below 2^48: every slab panicked there.
+const PAGE_BITS_LOG = 32;
 // Keep at least sixteen objects in a 64 KiB slab. Previously every object
 // above 256 bytes took a whole 64 KiB block, including ordinary 512-byte nodes.
 // Preserve 8-byte classes through 256 bytes; use 64-byte steps above that to
@@ -836,7 +838,10 @@ fn handoff(wait_until: i64) void {
     if (!q_fixed) queueAdapt(d);
     mut.ret_local.splice(&ret_shared);
     m_applied = applied;
-    if (mut.cur == null) mut.cur = logNew();
+    if (mut.cur == null) {
+        logCapInit();
+        mut.cur = logNew();
+    }
     unlock();
 }
 
@@ -1848,8 +1853,13 @@ noinline fn freePaced() void {
     while (k > 0 and mut.ret_local.head != null) : (k -= 1) freeReturned(retTake(), tm);
 }
 
-// C: `__attribute__((noinline)) void log_first` so log_op has no stack frame.
-noinline fn logFirst() void {
+var log_cap_read = false;
+
+/// Once, before the first log: `handoff` starts one too when `rt_gc_collect` runs before anything
+/// was logged, and KX_GC_LOG_CAP, read only by `logFirst`, was then ignored for the whole run.
+fn logCapInit() void {
+    if (log_cap_read) return;
+    log_cap_read = true;
     // C: a value <= 0 is ignored. Here 0 made every logged operation a boundary and a negative
     // one was cast to usize.
     const fixed = host.getenv_i64("KX_GC_LOG_CAP", 0);
@@ -1857,6 +1867,11 @@ noinline fn logFirst() void {
         log_cap.store(@intCast(@min(fixed, LOG_CAP)), .monotonic);
         log_cap_fixed = true;
     } else logCapFollow();
+}
+
+// C: `__attribute__((noinline)) void log_first` so log_op has no stack frame.
+noinline fn logFirst() void {
+    logCapInit();
     lock();
     mut.cur = logNew();
     unlock();
