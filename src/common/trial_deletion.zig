@@ -35,6 +35,11 @@ inline fn forChildren(self: anytype, o: *anyopaque, comptime visit: anytype, cb:
 pub const GRAY_RECORD_MAX: ?usize = if (builtin.cpu.arch.isWasm()) null else (512 << 10) / @sizeOf(usize);
 pub const CC_MAX_THRESHOLD: usize = 1 << 18;
 pub const CC_PRODUCTIVE_RATIO: usize = 4;
+/// A collection that reclaimed at least 1 / CC_SHRINK_RATIO of what it traced halves the threshold (perceus;
+/// incremental.zig shrinks its own the same way); in between it stays. A reset to CC_THRESHOLD after any
+/// productive collection (C) re-traced a live structure behind the roots at 10000, 20000, 40000, ... roots
+/// until the threshold was back (kt live_heap_churn: 0.52 s, 0.26 s halving).
+pub const CC_SHRINK_RATIO: usize = 2;
 
 pub fn TrialDeletion(comptime claim_skips_buffered: bool) type {
     return struct {
@@ -227,8 +232,8 @@ pub fn TrialDeletion(comptime claim_skips_buffered: bool) type {
         pub fn adaptThreshold(self: *Self, reclaimed: usize) void {
             if (reclaimed * CC_PRODUCTIVE_RATIO < self.traced) {
                 if (self.threshold < CC_MAX_THRESHOLD) self.threshold *= 2;
-            } else {
-                self.threshold = CC_THRESHOLD;
+            } else if (reclaimed * CC_SHRINK_RATIO >= self.traced) {
+                self.threshold = @max(CC_THRESHOLD, self.threshold / 2);
             }
         }
     };

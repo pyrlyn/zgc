@@ -114,12 +114,16 @@ static void release_acyclic_children(void) {
 /* Adaptive trigger. CC_THRESHOLD buffered roots start a collection. A collection whose trial deletion
  * traced far more objects than it reclaimed (the roots were live, e.g. relinked list nodes in a cache)
  * doubles the threshold, up to CC_MAX_THRESHOLD, so live structures are not re-traced every 10k
- * decrements; a productive collection resets it. "Unproductive" = reclaimed < traced / CC_PRODUCTIVE_RATIO. */
+ * decrements. "Unproductive" = reclaimed < traced / CC_PRODUCTIVE_RATIO. A collection that reclaimed at
+ * least traced / CC_SHRINK_RATIO halves the threshold; in between it stays. A reset to CC_THRESHOLD after
+ * any productive collection re-traced a live structure behind the roots at 10k, 20k, 40k, ... roots until
+ * the threshold was back (kt live_heap_churn: 0.53 s, 0.27 s halving). */
 #define CC_THRESHOLD 10000
 #define CC_MAX_THRESHOLD (1u << 18)
 #define CC_PRODUCTIVE_RATIO 4
+#define CC_SHRINK_RATIO 2
 static size_t cc_threshold = CC_THRESHOLD;
 static void adapt_threshold(size_t reclaimed) {
     if (reclaimed * CC_PRODUCTIVE_RATIO < cc_traced) { if (cc_threshold < CC_MAX_THRESHOLD) cc_threshold *= 2; }
-    else cc_threshold = CC_THRESHOLD;
+    else if (reclaimed * CC_SHRINK_RATIO >= cc_traced) cc_threshold = cc_threshold / 2 > CC_THRESHOLD ? cc_threshold / 2 : CC_THRESHOLD;
 }

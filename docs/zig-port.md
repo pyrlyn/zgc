@@ -155,8 +155,9 @@ of a million live objects was a pause of 170-340 ms, whatever the budget. The po
   step took; less as the buffer fills, and nothing from one threshold on, so garbage cannot be
   buffered faster than it is collected. The clock is read once per 256 objects.
 - **Threshold.** It doubles after a cycle that reclaimed less than a quarter of what it traced
-  (as C) and halves after one that reclaimed at least half. C goes back to the minimum after any
-  productive cycle, which here made the threshold oscillate (10k, 20k, 40k, 10k).
+  and halves after one that reclaimed at least half (`CC_SHRINK_RATIO`), as perceus and both C
+  collectors now do too. Going back to the minimum after any productive cycle made the threshold
+  oscillate (10k, 20k, 40k, 10k).
 - **`rt_gc_idle_step(budget_us)`** is not in `kxgc.h`. It runs one step with the caller's budget
   (e.g. JS `requestIdleCallback`) and returns the roots still buffered, deferred ones included:
   idle time is when a major cycle costs the program nothing. A cycle only advances when roots

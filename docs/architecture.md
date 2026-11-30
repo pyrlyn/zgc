@@ -131,7 +131,9 @@ Ownership rules:
   after Scan finishes. Pending traversal entries are bounded by visited objects, rather than edges.
 
 Adaptive threshold: if a collection reclaimed less than 1/4 of what it traced (the roots were live, e.g.
-relinked LRU nodes), the threshold doubles, up to 2^18; a productive collection resets it to 10 000.
+relinked LRU nodes), the threshold doubles, up to 2^18; one that reclaimed at least half of what it traced
+halves it, down to 10 000, and one in between leaves it. (A reset to 10 000 after any productive collection
+re-traced a live structure behind the roots at 10k, 20k, 40k, ... roots: kt `live_heap_churn` ran 2x slower.)
 
 An ArrayList/HashMap field of a traced object is traversed only from its owner and only while its count is
 1 (sole ownership). Every traced object that stores the collection in a field is recorded as a holder

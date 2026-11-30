@@ -583,7 +583,7 @@ fn step(budget_ns: i64, full: bool, drain: bool) void {
                     sweep_pages = major_pages;
                 } else if (cycle_reclaimed * td_mod.CC_PRODUCTIVE_RATIO < cycle_traced) {
                     if (threshold < td_mod.CC_MAX_THRESHOLD) threshold *= 2;
-                } else if (cycle_reclaimed * 2 >= cycle_traced) {
+                } else if (cycle_reclaimed * td_mod.CC_SHRINK_RATIO >= cycle_traced) {
                     // Not back to CC_THRESHOLD after any productive cycle (C): with a large live
                     // structure behind the roots the threshold then went 10000, 20000, 40000,
                     // 10000, ... and two cycles of three traced the structure for little
