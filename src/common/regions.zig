@@ -398,6 +398,9 @@ extern "c" fn fprintf(stream: ?*c_std.FILE, fmt: [*:0]const u8, ...) c_int;
 extern "c" fn fflush(stream: ?*c_std.FILE) c_int;
 
 fn ensureReport() void {
+    // A `zig build test` unit binary talks to the build runner over its test protocol, and Zig
+    // 0.17 fails such a run on any stderr output: the exit report made `-Dleakcheck` red.
+    if (builtin.is_test) return;
     if (report_registered) return;
     report_registered = true;
     _ = atexit(&reportAtExit);
