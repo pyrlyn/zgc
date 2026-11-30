@@ -10,6 +10,7 @@ peak RSS comes from `/usr/bin/time -l` (Darwin, bytes) or `-v` (Linux, KiB).
 Every `<gc> <metric> <number>` or `<key> <number>` pair the bench prints becomes a row, so the
 per-operation timings (ns/op) are kept next to wall time.
 """
+import os
 import platform
 import re
 import subprocess
@@ -18,8 +19,21 @@ import time
 
 KIB = 1024
 NS_PER_S = 1e9
+# Only benchmark binaries this repository built (zig-out/), with numeric arguments: the command
+# line never reaches a shell, and nothing else can be run through this script.
+ROOT = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+BUILD_DIR = os.path.join(ROOT, "zig-out")
+NUMERIC_ARG = re.compile(r"^[0-9]+$")
 suite, bench, gc, size, run = sys.argv[1:6]
-cmd = sys.argv[6:]
+if len(sys.argv) < 7:
+    sys.exit("usage: measure.py <suite> <bench> <gc> <size> <run> <binary> [numeric args...]")
+exe = os.path.realpath(sys.argv[6])
+if os.path.commonpath([exe, BUILD_DIR]) != BUILD_DIR or not os.path.isfile(exe) or not os.access(exe, os.X_OK):
+    sys.exit(f"not a benchmark binary under {BUILD_DIR}: {sys.argv[6]}")
+bad = [a for a in sys.argv[7:] if not NUMERIC_ARG.match(a)]
+if bad:
+    sys.exit(f"benchmark arguments must be numbers: {bad}")
+cmd = [exe, *(str(int(a)) for a in sys.argv[7:])]
 time_flag = "-l" if platform.system() == "Darwin" else "-v"
 t0 = time.perf_counter_ns()
 proc = subprocess.run(["/usr/bin/time", time_flag, *cmd], capture_output=True, text=True)

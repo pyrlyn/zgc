@@ -10,6 +10,7 @@
 import csv
 import json
 import math
+import os
 import statistics
 import sys
 from collections import defaultdict
@@ -17,7 +18,16 @@ from collections import defaultdict
 MIB = 1024 * 1024
 
 
+def checked_path(path):
+    """A regular .tsv file written by bench/perf/run.sh."""
+    real = os.path.realpath(path)
+    if not real.endswith(".tsv") or not os.path.isfile(real):
+        sys.exit(f"not a .tsv result file: {path}")
+    return real
+
+
 def load(path):
+    path = checked_path(path)
     wall = defaultdict(list)
     rss = defaultdict(list)
     metric = defaultdict(list)
