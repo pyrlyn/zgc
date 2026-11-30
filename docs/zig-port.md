@@ -331,8 +331,11 @@ What differs from `epoch/gc.c` on the mutator side, and what the port had lost.
   the next detection (`kt-zig wide_graph_churn` exit drain: two full detections of 6M objects;
   8.3 -> 6.0 s, `big_live_churn` 0.73 -> 0.48 s). C still tests without credits.
 - **Detection stacks.** MarkGray traces `c_marked` breadth-first instead of keeping a second work
-  stack of the same objects; Scan pushes gray children only (it pushed every marked child, and a
-  doubly linked list left one stale entry per node: the stack grew to the whole list); a large
+  stack of the same objects; Scan goes down the roots and then `c_marked` in marking order, not
+  depth first from the roots (it needed a work stack, and a doubly linked list left one stale entry
+  per node in it), so a white object's children are not traversed: on garbage that was one more
+  walk of every edge, with a cache miss per child (kt-zig epoch `big_live_churn` 0.46 -> 0.38 s,
+  `huge_live_churn` 1.27 -> 1.11, `wide_graph_churn` 5.7 -> 5.15, `cyclic_garbage` -10%); a large
   detection's member buffer is handed to its candidate batch instead of copied. Exit drain of
   `kt-zig huge_live_churn` (10M nodes): peak RSS 820 -> 740 MiB, 1.42 -> 1.25 s.
 - **Candidate members** are kept in returned-object chunks (`Members`), not one array: validation

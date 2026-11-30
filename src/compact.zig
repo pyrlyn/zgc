@@ -48,10 +48,16 @@ const PURPLE: u32 = kx.PURPLE;
 const BUF: u32 = @intCast(kx.BUF_BIT >> kx.COLOR_SHIFT);
 
 /// Roots buffered before a collection starts. An unproductive collection (it freed less than a quarter of what
-/// it traced, as when every root leads into one big live structure) doubles it, up to THRESHOLD_MAX; a productive one
-/// resets it. A small minimum keeps the garbage between collections, and so the memory it holds, small.
+/// it traced, as when every root leads into one big live structure) doubles it, up to THRESHOLD_MAX. A pure one (at
+/// most 1 / PURE_RATIO of what it traced was live) resets it: a small minimum keeps the garbage between
+/// collections, and so the memory it holds, small. One that freed at least 1 / SHRINK_RATIO but traced live data
+/// too halves it, down to THRESHOLD_MIN; in between it stays. A reset after any productive collection re-traced a
+/// live structure behind the roots at 1000, 2000, 4000, ... roots until the threshold was back
+/// (bench/native/cycles.zig shared_200k: 136 ns per cycle, 74 halving; perceus, which halves too, 40).
 pub const THRESHOLD_MIN: u32 = 1000;
 pub const THRESHOLD_MAX: u32 = 1 << 18;
+pub const SHRINK_RATIO: u32 = 2;
+pub const PURE_RATIO: u32 = 8;
 /// Threshold while a collection runs: releases of the garbage's fields buffer new roots but never start another.
 const COLLECTING: u32 = ~@as(u32, 0);
 pub const INITIAL_CAPACITY: u32 = 256;
@@ -207,7 +213,14 @@ noinline fn collect() void {
     const m = len - end;
     @memmove(buf.?[0..m], buf.?[end..len]);
     len = m;
-    threshold = if (g < s / 4) @min(t * 2, THRESHOLD_MAX) else THRESHOLD_MIN;
+    threshold = if (g < s / 4)
+        @min(t * 2, THRESHOLD_MAX)
+    else if ((s - g) * PURE_RATIO <= s)
+        THRESHOLD_MIN
+    else if (g >= s / SHRINK_RATIO)
+        @max(t / 2, THRESHOLD_MIN)
+    else
+        t;
 }
 
 pub inline fn allocTrace(size: i64) ?*anyopaque {

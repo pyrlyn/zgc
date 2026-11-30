@@ -298,6 +298,12 @@ and compares it with the real count, so real counts are never disturbed. MarkGra
 on the collector thread plus `KX_GC_THREADS - 1` helpers (default `min(cores, 4)`), with atomic header
 updates (CAS on the color, atomic add on the CRC) and shared work stealing; CollectWhite, validation and
 log application stay on the collector thread, separated from the parallel phases by a barrier.
+Scan does not walk down from the roots (Bacon & Rajan): every object MarkGray grayed is a root or on a
+worker's marked list, so each worker scans its own marked list in marking order after the roots, and a
+white object's children are not traversed. An object found externally referenced still blackens what it
+reaches, white or not yet scanned, so the outcome is the same; on garbage this saves one walk of every edge
+(kt `live_heap_churn` 0.21 -> 0.17 s, `big_live_churn` 0.30 -> 0.27 s, `cyclic_garbage` 0.13 -> 0.11 s). The
+incremental major keeps the depth-first Scan (it lists visited objects in `im_seen`, not per worker).
 Parallel phases are used for major detections of at least 2048 roots; small and minor detections run on
 the collector thread alone (measured: more threads only add synchronization there).
 

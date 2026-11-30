@@ -842,7 +842,7 @@ static int c_major;                 /* current detection ignores the stable bit 
 static _Atomic int c_hit_stable;    /* current minor detection stopped at a stable object */
 static _Atomic int64_t c_stable_delta;
 static int n_threads = 1;
-typedef struct { PtrStack work, black, marked; int64_t traversed; } Worker;   /* marked: see settle */
+typedef struct { PtrStack work, black, marked; size_t scan_cur; int64_t traversed; } Worker;   /* marked: see settle; scan_cur: see phase_loop */
 static Worker workers[MAX_THREADS];
 static __thread Worker *tw;
 static pthread_mutex_t pmu = KX_MU_INIT;
@@ -899,13 +899,29 @@ static void scan_one(void *x) {
                 while (tw->black.len) { void *y = stack_pop(&tw->black); vtab(y)->trav(y, sb_child); }
                 return;
             }
-        } else if (hcas(x, &h, with_color(h, WHITE))) { vtab(x)->trav(x, scan_child); return; }
+        } else if (hcas(x, &h, with_color(h, WHITE))) {
+            /* outside an incremental major, Scan also goes down every worker's marked list (phase_loop), which
+             * holds every object MarkGray made gray: a white object's children need no traversal of their own */
+            if (c_im) vtab(x)->trav(x, scan_child);
+            return;
+        }
     }
 }
-/* Runs the current phase on this worker until all workers are out of work. */
+/* Runs the current phase on this worker until all workers are out of work.
+ * Scan, outside an incremental major, also scans the objects this worker's MarkGray marked (w->marked), in
+ * marking order, SCAN_REFILL at a time once its work stack is empty: every object MarkGray made gray is a
+ * root or on a marked list, so a white object's children need not be traversed (scan_one), which on garbage
+ * was one more walk of every edge with a cache miss per child. Same outcome as Bacon & Rajan's depth-first
+ * Scan: an object found externally referenced still blackens everything it reaches (sb_child), white or not
+ * yet scanned. A marked object the depth-first walk would no longer reach (its edge was dropped after
+ * MarkGray) is scanned too; at worst it joins a candidate set, which validation rejects like any set a
+ * change after MarkGray made wrong. The refill exceeds 2 * SHARE_CHUNK, so idle workers can still share it. */
+#define SCAN_REFILL (4 * SHARE_CHUNK)
 static void phase_loop(Worker *w) {
     tw = w;
     for (;;) {
+        if (!w->work.len && p_phase == PHASE_SCAN && !c_im)
+            for (int i = 0; i < SCAN_REFILL && w->scan_cur < w->marked.len; i++) stack_push(&w->work, w->marked.items[w->scan_cur++]);
         while (w->work.len) {
             void *x = stack_pop(&w->work);
             if (p_phase == PHASE_MARK) { VISIT(); vtab(x)->trav(x, mg_child); } else scan_one(x);
@@ -918,6 +934,7 @@ static void phase_loop(Worker *w) {
                 pthread_mutex_unlock(&pmu);
             }
         }
+        if (p_phase == PHASE_SCAN && !c_im && w->scan_cur < w->marked.len) continue;
         if (p_active == 1) return;
         pthread_mutex_lock(&pmu);
         for (;;) {
@@ -969,6 +986,7 @@ static void run_phase(int phase, void **items, size_t n, int active) {
     for (int w = 0; w < active; w++)
         for (size_t i = n * (size_t)w / (size_t)active; i < n * (size_t)(w + 1) / (size_t)active; i++) stack_push(&workers[w].work, items[i]);
     p_phase = phase;
+    for (int w = 0; w < n_threads; w++) workers[w].scan_cur = 0;
     if (active > 1) {
         pthread_mutex_lock(&pmu);
         p_active = active; __atomic_store_n(&p_idle, 0, __ATOMIC_RELAXED); p_finished = 0; p_done = 0; p_gen++;

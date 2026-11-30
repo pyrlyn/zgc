@@ -1443,21 +1443,9 @@ fn scanOne(x: *anyopaque) void {
             tick();
         }
     } else {
+        // No traversal of its children: Scan goes over every object MarkGray marked anyway (`detect`).
         obj.setColor(x, obj.WHITE);
-        if (obj.vtab(x).trav) |trav| trav(x, scanChild);
     }
-}
-
-fn scanChild(t: ?*anyopaque) callconv(.c) void {
-    // Only what the detection holds (MARKED) may wait on the work stack: anything else can die and be freed by
-    // the mutator while it waits (and `scanOne` looks at gray objects only, which are all marked).
-    // Gray ones only: Scan never makes an object gray again, so `scanOne` would skip any other when
-    // popped. Pushing those too left one stale entry per object of a doubly linked list (its
-    // already-scanned `prev`): the stack grew to the whole list, 128 MiB for a 10M-node exit drain.
-    const p = t orelse return;
-    if (!isTraced(p)) return;
-    const h = obj.header(p).*;
-    if (h & (CAND_BIT | MARKED_BIT) == MARKED_BIT and (h >> kx.COLOR_SHIFT) & 3 == obj.GRAY) c_work.push(p);
 }
 
 fn cwChild(t: ?*anyopaque) callconv(.c) void {
@@ -1837,13 +1825,23 @@ fn detect(major: bool) void {
         }
     }
     c_traversed += visits;
+    // Scan, in MarkGray's order: every object it can color is a root or in `c_marked` (only MarkGray
+    // makes objects gray), so it goes down those two lists instead of from the roots depth first
+    // (C, Bacon & Rajan): a white object's children are not traversed, which on garbage was one more
+    // walk of every edge, with a cache miss per child. The outcome is the same: an object found
+    // externally referenced makes black everything it reaches (`sbChild`), white or not yet scanned,
+    // and the rest ends white. A marked object the depth-first walk no longer reached (the edge to it
+    // was dropped meanwhile) is now scanned as well; at worst it joins a candidate set, which
+    // `validate` rejects, as it rejects any set a change after MarkGray made wrong.
     i = 0;
     while (i < roots.len) : (i += 1) {
-        c_work.push(roots.at(i).?);
-        while (c_work.len != 0) {
-            scanOne(c_work.pop().?);
-            tick();
-        }
+        scanOne(roots.at(i).?);
+        tick();
+    }
+    i = 0;
+    while (i < c_marked.len) : (i += 1) {
+        scanOne(c_marked.at(i).?);
+        tick();
     }
     i = 0;
     while (i < roots.len) : (i += 1) collectWhite(roots.at(i).?);
