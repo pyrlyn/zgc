@@ -5,30 +5,45 @@ standalone home of the [ZKotlin](https://github.com/pyrlyn/zkotlin) garbage coll
 benchmarks. Extracted from `pyrlyn/kotlinx` (now [pyrlyn/zkotlin](https://github.com/pyrlyn/zkotlin)) at `9d9c1af` (`compiler/gc/` -> repository root,
 `bench/gc/` -> [`bench/`](bench/)) following [`docs/extraction-plan.md`](docs/extraction-plan.md).
 
-## How ZKotlin uses this repository
+## How consumers use this repository
 
-- ZKotlin pins an exact commit of this repository as a git submodule at `compiler/gc`, so the default
-  `ZKOTLIN_GC_DIR` (`<runtime dir>/../gc`) points at it and nothing else changes for the compiler.
-  `bench/gc` in ZKotlin is a symlink to `compiler/gc/bench`.
-- The only contract is [`kxgc.h`](kxgc.h). It defines `KXGC_API_VERSION`; ZKotlin checks it at compile
-  time. Any change to a signature or to the object layout is a breaking change: bump the version and
-  update ZKotlin in the same pin-bump PR.
-- Collectors stay single-file C translation units (`<name>/gc.c`), compiled by `zkotlinc` together with
-  the runtime and the program (`clang -O3 -flto`). No prebuilt library.
+The only contract is [`kxgc.h`](kxgc.h). It defines `KXGC_API_VERSION`; consumers check it at compile
+time. Any change to a signature or to the object layout is a breaking change: bump the version and
+update each consumer in the same pin-bump PR.
+
+[ZKotlin](https://github.com/pyrlyn/zkotlin) pins an exact commit of this repository as a Zig package
+(`kxgc` in `build.zig.zon`, with the content hash). After the package has been fetched once — or
+copied into Zig's global cache — `zig build` is offline: there is no git submodule and no network
+fetch on a normal build. ZKotlin builds the Zig collectors with `zig build gc-libs` (static
+`libgc-<name>.a`, using [`src/runtime_host.zig`](src/runtime_host.zig) so the collector links against
+ZKotlin's `compiler/runtime/runtime.c`) or `zig build gc-bc` (LLVM bitcode for `--target=js`).
+C collectors remain in this tree and can still be compiled together with the program
+(`--gc-runtime=c`). A git submodule at `compiler/gc` was used briefly after the extraction and is no
+longer the integration path.
+
+Other consumers (for example [pyrlyn/stator](https://github.com/pyrlyn/stator)) depend on the same
+`kxgc` package the same way.
 
 ## Working on the GC
 
-The tests and benchmarks need a ZKotlin checkout (runtime sources and a `zkotlinc` build). Work inside
-ZKotlin's submodule:
+The native Zig suite is standalone in this repository (official Zig **0.17.1**):
 
 ```
-git clone --recurse-submodules https://github.com/pyrlyn/zkotlin && cd zkotlin/compiler && ./build.sh
-cd gc/tests/zig && zig build gc        # full Zig GC suite (see tests/zig/README.md)
-cd ../../bench/zig && zig build test   # Zig regression benchmarks against baselines.zon
+zig version                         # must print 0.17.1
+zig build test                      # native suite, all collectors, plus gc-libs / gc-bc / runtime_host link
+zig build test -Dgc=perceus         # one collector
+zig build test -Dleakcheck          # region tags, counters, traversal validation
+zig build test -Dpool               # pool the RC region natively
+zig build test -Dplain-malloc       # malloc for the tracing region (and RC on wasm)
+zig build gc-libs                   # libgc-{epoch,perceus,incremental,compact,rc}.a
+zig build gc-bc                     # libgc-*.bc for --target=js
+zig build --release=fast
+./zig-out/bin/gc-ops-perceus 4000000
 ```
 
-To release a GC change: merge it here, then open a ZKotlin PR that bumps the `compiler/gc` submodule and
-runs `compiler/test.sh` plus the GC benchmarks.
+Kotlin-program tests and end-to-end benches still need a ZKotlin checkout; run them there against a
+pin of this repository (`compiler/test.sh` and the GC / wasm / js benches). To release a GC change:
+merge it here, then open a ZKotlin PR that bumps the `kxgc` package pin and runs those suites.
 
 ## Overview
 
@@ -42,6 +57,7 @@ linked into every program.
 | `incremental` | [`incremental/gc.c`](incremental/gc.c) | collected | `perceus` with the root buffer processed in slices of 64 under a per-step time budget (`KX_GC_BUDGET_US`, default 500 us); falls back to one pass when a single slice already exceeds the budget. The Zig port ([`src/incremental.zig`](src/incremental.zig)) is another algorithm: trial deletion that leaves the counts alone and runs between any two objects of its work, so a step stays within the budget whatever the size of the live graph; it also runs as wasm32-wasi under JS ([docs/zig-port.md](docs/zig-port.md#incremental-interleaved-trial-deletion)). |
 | `epoch` | [`epoch/gc.c`](epoch/gc.c) | collected | **Default** (also `--gc=default`). Deferred RC for possibly cyclic objects: the program logs reference operations per epoch, a background thread applies them and runs concurrent cycle detection with Delta/Sigma validation. See [`docs/architecture.md`](docs/architecture.md#7-epoch-collector-deferred-rc-background-cycle-collection). |
 | `rc` | [`rc/gc.c`](rc/gc.c) | leak | Same RC and regions, no cycle collector. Baseline for the collector's cost. |
+| `compact` | [`src/compact.zig`](src/compact.zig) (Zig only; [`compact/caps`](compact/caps)) | collected | Small synchronous trial-deletion collector with no statistics, no pool and no clock. ZKotlin's default for `--target=js`. |
 
 Full description (object layout, RC + Perceus, regions, cycle collector, ownership rules):
 [`docs/architecture.md`](docs/architecture.md).
@@ -75,7 +91,7 @@ Paired Mac Zig timings are not in this repo yet. Linux VM logs are not Mac.
 | `common/object.inc` | header/vtable accessors, colors, pointer stack |
 | `common/trial_deletion.inc` | MarkGray / Scan / CollectWhite passes and the adaptive threshold |
 | `<name>/gc.c`, `<name>/caps`, `<name>/config.sh` | C reference implementation |
-| `src/` | native Zig collectors (same ABI) |
+| `src/` | native Zig collectors (same ABI), plus `src/runtime_host.zig`, `src/lib/` and `src/compact.zig` |
 | `tests/` | unit and Kotlin tests for every implementation |
 | `tests/native/` | Zig suite against the Zig collectors |
 | `docs/` | architecture, plans |
@@ -107,11 +123,11 @@ bin/zkotlinc Main.kt -o main                 # epoch (no --gc, no ZKOTLIN_GC)
 bin/zkotlinc --gc=perceus Main.kt -o main    # the pre-epoch default collector
 ```
 
-The default is `DEFAULT_GC` in `compiler/src/driver/Main.kt` (`epoch`). `--gc=default` / `ZKOTLIN_GC=default`
+ZKotlin's default is `DEFAULT_GC` in `compiler/src/driver/Main.kt` (`epoch`). `--gc=default` / `ZKOTLIN_GC=default`
 resolve to it. The old default collector is `perceus` (renamed from `default`; result files in `bench/results`
 recorded before the rename label it `default`).
 
-`zkotlinc` compiles `compiler/gc/<name>/gc.c` together with the runtime and the program in one
+`zkotlinc` compiles `<name>/gc.c` (C) or `src/<name>.zig` (Zig) together with the runtime and the program in one
 `clang -O3 -flto` invocation, so the default implementation is inlined exactly as before (no extra cost).
 `ZKOTLIN_GC_DIR` overrides the directory with implementations (default: `<runtime dir>/../gc`).
 
@@ -129,26 +145,20 @@ recorded before the rename label it `default`).
 
 ## Adding an implementation
 
-Create `compiler/gc/<name>/gc.c` implementing every function in `kxgc.h` (`common/regions.inc` provides
+Create `<name>/gc.c` (C) or `src/<name>.zig` (Zig) implementing every function in `kxgc.h` (`common/regions.inc` provides
 the RC regions, `common/object.inc` + `common/trial_deletion.inc` the cycle collector passes), a `caps` file (`cycles`, `precise`, `asan`: what the tests may expect) and, if it needs
-extra clang flags, a `config.sh` that prints them. `compiler/gc/tests/run.sh` picks it up automatically.
+extra clang flags, a `config.sh` that prints them. `tests/` (C via the Zig runner) and `zig build test` (native Zig) picks it up automatically.
 
 ## Tests
 
-`compiler/gc/tests/run.sh` (part of `compiler/test.sh`): for every implementation, C unit tests of the
-interface (`tests/unit/gc_unit.c`, -O1 and -O3) and the GC-agnostic Kotlin tests in `tests/kt`
-(output; plus zero live objects with `--leak-check` for `precise` and an ASan build for `asan`).
-Tests marked `// gc-needs: cycles` are skipped for implementations that do not reclaim cycles.
-`GCS="perceus rc" compiler/gc/tests/run.sh` limits the set.
+Native Zig tests are `zig build test` (see above). C-interface and Kotlin-program tests still live under
+`tests/` and are run from a ZKotlin checkout against a pin of this repository (they need `zkotlinc`
+and `runtime.c`). Tests marked `// gc-needs: cycles` are skipped for implementations that do not reclaim cycles.
+`GCS="perceus rc"` limits the C/Kotlin set.
 
 **All new GC tests are written in Zig** in [`tests/zig`](tests/zig/README.md): a 1:1 port of `run.sh`
 (`zig build ported`, verified against it by `compare.sh`), new unit tests of the C interface
 (`zig build gc`), coverage (`zig build coverage`) and source-level mutation testing (`tests/zig/mutation`).
 
-Benchmarks comparing implementations: [`bench/gc`](../../bench/gc/README.md).
+Benchmarks comparing implementations: [`bench/`](bench/README.md).
 
-## Planned: separate project
-
-The GC code (collectors, `kxgc.h`, `common/`, tests, benchmarks, mutation tooling) is planned to move out of
-this repository into its own project. Nothing has moved yet. What goes there, the API boundary and how to
-build, link, select, test and pin it afterwards: [`docs/extraction-plan.md`](docs/extraction-plan.md).

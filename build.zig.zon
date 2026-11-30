@@ -10,5 +10,13 @@
         "tests/native",
         "bench/native",
         "kxgc.h",
+        // C collectors and shared includes, so a single package pin can feed
+        // both --gc-runtime=zig (src/) and --gc-runtime=c (*/gc.c, compact/caps).
+        "common",
+        "epoch",
+        "incremental",
+        "perceus",
+        "rc",
+        "compact",
     },
 }
