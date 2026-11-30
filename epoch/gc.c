@@ -299,8 +299,12 @@ static int64_t boundary_keep = -1;
 #define BOUNDARY_KEEP_DEFAULT 0   /* was 16384: a standing backlog of 16K dead objects freed by allocations cost
                                    * cycles 1.6-1.9x (183 -> 270-340 ms); the boundary budget already bounds the pause */
 static void free_returned(void *p);
+#define ALLOC_CUT 1024                  /* traced allocations per log before it ends early, see alloc_cut */
+static size_t alloc_left = ALLOC_CUT;   /* mutator: traced allocations the current log may still make */
+static void alloc_cut(void);
 void *rt_alloc_trace(int64_t size) {
     atomic_store_explicit(&t_allocs, atomic_load_explicit(&t_allocs, memory_order_relaxed) + 1, memory_order_relaxed);
+    if (__builtin_expect(--alloc_left == 0, 0)) alloc_cut();
     /* Allocation-paced freeing: every traced allocation frees some returned dead objects, so reclamation
      * keeps pace with allocation without a pause. The rate grows with the backlog (2 per allocation, up to
      * 16 when more than 64K objects wait), so the backlog drains while the program allocates. */
@@ -431,6 +435,8 @@ enum { OP_INC = 0, OP_DEC = 1, OP_MOD = 2, OP_ROOT = 3 };   /* OP_ROOT: rt_gc_ro
 /* frees: runtime memory the mutator released while the collector could still read it (rt_gc_free_later) */
 typedef struct Log { struct Log *next; size_t n; uint64_t seq; PtrStack frees; uintptr_t a[LOG_CAP]; } Log;
 static Log *cur;                                   /* mutator */
+static size_t log_lim;                             /* mutator: entry limit of cur (log_cap when started, lowered by alloc_cut) */
+static int64_t dbg_alloc_cuts;
 static Log *q_head, *q_tail, *log_pool;            /* guarded by mu */
 static size_t q_len;
 static uint64_t handed, applied;                   /* guarded by mu */
@@ -472,6 +478,7 @@ static void *collector_main(void *);
 static Log *log_new(void) {
     Log *l = log_pool;
     if (l) { log_pool = l->next; pool_len--; } else { dbg_log_allocs++; l = malloc(sizeof *l); if (!l) rt_panic("OutOfMemoryError"); l->frees = (PtrStack){0}; }
+    log_lim = atomic_load_explicit(&log_cap, memory_order_relaxed); alloc_left = ALLOC_CUT;
     l->n = 0; l->next = NULL; return l;
 }
 /* Hands the current log to the collector; takes the dead objects it returned. Caller holds no lock. */
@@ -611,7 +618,16 @@ static __attribute__((noinline)) void log_first(void) {
 static inline __attribute__((always_inline)) void log_op(uintptr_t e) {
     if (__builtin_expect(cur == NULL, 0)) log_first();
     cur->a[cur->n++] = e;
-    if (__builtin_expect(cur->n >= atomic_load_explicit(&log_cap, memory_order_relaxed), 0)) boundary();
+    if (__builtin_expect(cur->n >= log_lim, 0)) boundary();
+}
+/* Garbage of a log comes back only after the collector applied it, and up to max_queued + 3 logs are in
+ * flight (filling, queued, applying, returned), so allocation-heavy logs held ~2 MiB of dead cells (ops
+ * alloc_drop: 8.6 MiB peak vs 6.6 for the Zig port, which cuts). A log that made ALLOC_CUT traced
+ * allocations ends at its next entry; logs that allocate little keep the full log_cap (shorter logs cost
+ * rc_pair / lru_move more boundaries for no memory gain). Same rule as src/epoch.zig allocCut. */
+static __attribute__((noinline)) void alloc_cut(void) {
+    alloc_left = ALLOC_CUT;
+    if (cur && cur->n + 1 < log_lim) { log_lim = cur->n + 1; dbg_alloc_cuts++; }
 }
 __attribute__((always_inline)) void rt_gc_log_inc(void *p) { if (p) log_op((uintptr_t)p | OP_INC); }
 __attribute__((always_inline)) void rt_gc_log_dec(void *p) { if (p) log_op((uintptr_t)p | OP_DEC); }
@@ -1593,7 +1609,7 @@ static void epoch_debug(void) {
     if (e && *e) fprintf(stderr, "epoch: roots=%lld minor-visits=%lld major-visits=%lld members=%lld\n", (long long)dbg_roots_k, (long long)dbg_minor_visits, (long long)dbg_major_visits, (long long)dbg_members);
     if (e && *e) fprintf(stderr, "epoch: prom=%lld dem-touch=%lld held=%lld held-max=%lld major-steps=%lld side-minors=%lld side-visits=%lld early ok=%lld hit=%lld skip=%lld qmax=%zu q=%zu\n", (long long)dbg_prom, (long long)dbg_dem_touch, (long long)dbg_held, (long long)dbg_held_max, (long long)im_steps, (long long)dbg_side_minors, (long long)dbg_side_visits, (long long)dbg_early_ok, (long long)dbg_early_hit, (long long)dbg_early_skip, dbg_q_max, max_queued);
     if (e && *e) fprintf(stderr, "epoch: backpressure total=%.3fms max=%.3fms boundary max=%.3fms last collect=%.3fms\n", dbg_bp_ns/1e6, dbg_bp_max/1e6, dbg_bmax/1e6, dbg_exit_ns/1e6);
-    if (e && *e) fprintf(stderr, "epoch: freed paced=%lld boundary=%lld keep=%lld madvised=%lld stack-released=%lld\n", (long long)dbg_paced, (long long)dbg_bfreed, (long long)boundary_keep, (long long)dbg_madvised, (long long)dbg_stack_released);
+    if (e && *e) fprintf(stderr, "epoch: freed paced=%lld boundary=%lld keep=%lld madvised=%lld stack-released=%lld alloc-cuts=%lld\n", (long long)dbg_paced, (long long)dbg_bfreed, (long long)boundary_keep, (long long)dbg_madvised, (long long)dbg_stack_released, (long long)dbg_alloc_cuts);
     if (e && *e) fprintf(stderr, "epoch: slabs release=%d released=%lld (%.1f MiB) madvise-calls=%lld reused=%lld pool-resident=%lld\n", slab_release, (long long)dbg_slab_released, dbg_slab_released * (double)PAGE / 1048576.0, (long long)dbg_slab_madv_calls, (long long)dbg_slab_reused, (long long)slab_pool_resident);
     if (e && *e) fprintf(stderr, "epoch: exit live-traced=%lld ret-pending=%zu roots=%zu deferred=%zu cands=%d\n", (long long)(atomic_load(&t_allocs) - atomic_load(&t_frees)), ret_local.len - ret_pos, c_roots.len, c_deferred.len, cands != NULL);
     if (e && *e) {

@@ -768,27 +768,37 @@ fn collect() bool {
         batch.len = 0;
         var visited: usize = 0;
         var more = true;
-        while (batch.len < batch_max and visited < batch_max) {
-            const s = nextHeld() orelse {
-                more = false;
-                break;
-            };
-            visited += 1;
-            const v = obj.header(s).*;
-            if (v & CAND != 0) continue; // joined this batch from another seed
-            if (v & DEAD != 0) {
-                letGo(s, v);
-                freeDead(s);
-            } else if (v & obj.CNT_MASK == 0 or v & LIVE != 0) {
-                // Live, or its release is in progress up the stack and frees it.
-                letGo(s, v);
-            } else {
-                join(s, v);
-                while (work.len != 0) {
-                    const x = work.pop().?;
-                    if (obj.vtab(x).trav) |trav| trav(x, batchChild);
+        var limit = batch_max;
+        while (true) {
+            while (batch.len < limit and visited < limit) {
+                const s = nextHeld() orelse {
+                    more = false;
+                    break;
+                };
+                visited += 1;
+                const v = obj.header(s).*;
+                if (v & CAND != 0) continue; // joined this batch from another seed
+                if (v & DEAD != 0) {
+                    letGo(s, v);
+                    freeDead(s);
+                } else if (v & obj.CNT_MASK == 0 or v & LIVE != 0) {
+                    // Live, or its release is in progress up the stack and frees it.
+                    letGo(s, v);
+                } else {
+                    join(s, v);
+                    while (work.len != 0) {
+                        const x = work.pop().?;
+                        if (obj.vtab(x).trav) |trav| trav(x, batchChild);
+                    }
                 }
             }
+            // A full step (`rt_gc_collect`) has no pause to bound: a batch that would fail takes
+            // in more seeds, twice as many each time, while there are any, so garbage is not
+            // failed for a reference from garbage a later batch would hold (kt big_live_churn: at
+            // exit the 2M-node list failed whole for its first node, which only random links reach,
+            // and a second major cycle traced it again). One that passes stays CC_BATCH seeds.
+            if (!step_full or !more or !anyExternal()) break;
+            limit = 2 * @max(limit, batch.len);
         }
         var i: usize = 0;
         while (i < batch.len) : (i += 1) {
@@ -808,6 +818,16 @@ fn collect() bool {
         free_n = 0;
         if (spentN(batch.len + visited)) return false;
     }
+}
+
+/// A batch member has more references than the batch holds to it.
+fn anyExternal() bool {
+    var i: usize = 0;
+    while (i < batch.len) : (i += 1) {
+        const v = obj.header(batch.at(i).?).*;
+        if (v & CAND != 0 and external(v)) return true;
+    }
+    return false;
 }
 
 inline fn join(x: *anyopaque, v: u64) void {

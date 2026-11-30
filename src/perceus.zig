@@ -1,4 +1,5 @@
 //! Perceus RC + synchronous trial deletion. Port of `perceus/gc.c`.
+const std = @import("std");
 const kx = @import("kxgc");
 const host = @import("host");
 const regions = @import("common/regions.zig");
@@ -173,6 +174,10 @@ fn collectCycles() void {
     // regrew from its initial capacity to the threshold (a realloc and copy per doubling) every time.
     const roots = &cc_roots;
     if (major) {
+        // The larger buffer takes the smaller one's roots: copying the deferred roots onto
+        // cc_roots kept both buffers at once (zig cycles: +5 MiB peak). No collection is running,
+        // so the order of the roots does not matter.
+        if (cc_deferred.len > roots.len) std.mem.swap(obj.PtrStack, roots, &cc_deferred);
         for (cc_deferred.items[0..cc_deferred.len]) |r| roots.push(r);
         cc_deferred.deinit();
         cc_deferred = .{};

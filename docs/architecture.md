@@ -134,6 +134,15 @@ Adaptive threshold: if a collection reclaimed less than 1/4 of what it traced (t
 relinked LRU nodes), the threshold doubles, up to 2^18; one that reclaimed at least half of what it traced
 halves it, down to 10 000, and one in between leaves it. (A reset to 10 000 after any productive collection
 re-traced a live structure behind the roots at 10k, 20k, 40k, ... roots: kt `live_heap_churn` ran 2x slower.)
+In C `perceus` and C `incremental` the threshold starts at 2 500 (`CC_MIN_THRESHOLD`) and only a *pure*
+collection, one where at most 1/8 (`CC_PURE_RATIO`) of what it traced was live, may halve it below
+10 000; any other outcome puts it back to 10 000 at least. A root of short-lived cyclic garbage holds its
+garbage until the collection, and CollectWhite lists every garbage object, so on pure garbage the
+threshold bounds that memory (kt `cyclic_garbage`, 4 objects per root: perceus 4.4 → 2.8 MiB, incremental
+3.7 → 2.6 MiB; `live_heap_churn` incremental 33.5 → 24.8 MiB). Collections that trace live data keep the
+10 000 floor: a 2 500 floor for them cost `live_heap_churn` 20% time. More minor collections promote more
+young objects that are live at that moment (perceus `live_heap_churn` +6% peak RSS). The Zig collectors
+keep the 10 000 floor.
 In `perceus` and C `incremental` the threshold paces minor collections only (below).
 
 Generations (`perceus`, C and Zig, and C `incremental`, section 6; `CC_GENERATIONS` in `trial_deletion.inc`). An
@@ -149,7 +158,11 @@ released through the RC path if their count is zero, else buffered as possible r
 is due when
 - as many roots are deferred as 1/4 (`CC_MAJOR_TRACED_RATIO`) of what the last major collection traced
   (10 000 at least), times a multiplier that an unproductive major collection (it reclaimed less than 1/4
-  of what it traced) doubles up to 4 (`CC_MAJOR_MULT_MAX`) and a productive one resets to 1; or
+  of what it traced) doubles up to 4 (`CC_MAJOR_MULT_MAX`) and a productive one resets to 1, plus 10 000
+  roots of headroom in C (`CC_MAJOR_HEADROOM`): at the maximum multiplier the limit is what the last major
+  collection traced, and churn that touches every old object defers about that many roots, so without it a
+  few young roots more decided whether another major collection re-traced the list (kt `live_heap_churn`:
+  majors that reclaimed < 1%); or
 - the tracing region has grown by half (`CC_MAJOR_GROWTH_RATIO`) since the last one, 1 MiB at least
   (`CC_MAJOR_GROWTH_MIN`): a decrement of a buffered object does not reach the collector, so garbage behind
   a deferred root only shows in the heap's growth. The pool checks this before it takes a slab
@@ -159,7 +172,9 @@ is due when
 `rt_gc_collect` and program exit run major collections only, so the leak check stays exact. kt
 `big_live_churn` (2M live list nodes relinked): 36 collections each re-traced the list, 2.0 s → 0.4 s;
 `live_heap_churn` 0.26 → 0.10 s. The deferred set costs 8 bytes per deferred root (peak RSS +4-8% on those
-benches).
+benches). A major collection hands the smaller of the root buffer and the deferred set to the larger one
+instead of always copying the deferred roots onto the root buffer, so the two never peak together (Zig: kt
+`big_live_churn` 176 → 152 MiB, `live_heap_churn` 30 → 25 MiB, zig `cycles` 62 → 58 MiB).
 
 An ArrayList/HashMap field of a traced object is traversed only from its owner and only while its count is
 1 (sole ownership). Every traced object that stores the collection in a field is recorded as a holder
@@ -233,7 +248,9 @@ reference counted on the mutator, but the collector traverses them, so cycles th
   it visited (`rt_trav_mode` = `RT_TRAV_RELEASE` sets `ctrav`), and the owner's `relo` then only frees
   their memory.
 
-Epoch boundary (log full, 32768 entries): the mutator hands the log over (one mutex round-trip) and frees
+Epoch boundary (log full: adaptive size, at most 32768 entries in C and 8192 in Zig; a log that made 1024
+traced allocations ends at its next entry, so allocation-heavy logs do not hold back more dead cells than
+the queue needs): the mutator hands the log over (one mutex round-trip) and frees
 dead objects returned by the collector under `KX_GC_FREE_BUDGET_US` (default half the target pause, 1.5 ms); allocation also frees
 two returned objects per call. If the collector is more than `KX_GC_MAX_QUEUED` logs behind (adaptive 2-16
 by default, starting at 4; 256 KiB each), the boundary waits (back-pressure); that wait is counted as a pause.

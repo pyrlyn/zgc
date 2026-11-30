@@ -24,7 +24,7 @@
 #define CC_DEFAULT_BUDGET_US 500          /* KX_GC_BUDGET_US default */
 
 static PtrStack cc_roots;                 /* buffered possible roots (each has the buffered bit set) */
-static size_t cc_trigger = CC_THRESHOLD;  /* buffer length that starts the next step */
+static size_t cc_trigger = CC_MIN_THRESHOLD;  /* buffer length that starts the next step (cc_threshold's start) */
 static int cc_running;                    /* re-entrancy guard */
 static int64_t cc_budget_ns = -1;         /* per-step budget, read lazily from KX_GC_BUDGET_US */
 static KxGcStats gc_stats;
@@ -45,6 +45,11 @@ static void collect_step(int full);
 #define CC_MAJOR_GROWTH_RATIO 2
 #define CC_MAJOR_GROWTH_MIN 16     /* slabs: 1 MiB */
 #define CC_MAJOR_MULT_MAX 4
+/* Roots past the deferral limit before it is due. At CC_MAJOR_MULT_MAX = CC_MAJOR_TRACED_RATIO the limit is
+ * what the last major step traced, and live-data churn that touches every old object defers about that
+ * many roots (kt live_heap_churn: the 200k list): without headroom a few young roots more decided whether
+ * another major step re-traced the list to reclaim < 1%. */
+#define CC_MAJOR_HEADROOM CC_THRESHOLD
 static size_t cc_major_mult = 1;
 static PtrStack cc_deferred;       /* buffered roots left to the next major step */
 static size_t cc_major_traced;     /* objects the last completed major step traced */
@@ -58,7 +63,7 @@ static int grow_due(void) {
 static int major_due(void) {
     if (cc_deferred.len == 0) return 0;
     size_t at = cc_major_traced / CC_MAJOR_TRACED_RATIO;
-    return cc_deferred.len >= (at > CC_THRESHOLD ? at : CC_THRESHOLD) * cc_major_mult || grow_due();
+    return cc_deferred.len >= (at > CC_THRESHOLD ? at : CC_THRESHOLD) * cc_major_mult + CC_MAJOR_HEADROOM || grow_due();
 }
 
 /* Takes a buffer of deferred roots: the larger of it and cc_deferred absorbs the smaller. */

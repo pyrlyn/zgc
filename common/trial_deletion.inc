@@ -162,13 +162,24 @@ static void release_lost(void) {
  * decrements. "Unproductive" = reclaimed < traced / CC_PRODUCTIVE_RATIO. A collection that reclaimed at
  * least traced / CC_SHRINK_RATIO halves the threshold; in between it stays. A reset to CC_THRESHOLD after
  * any productive collection re-traced a live structure behind the roots at 10k, 20k, 40k, ... roots until
- * the threshold was back (kt live_heap_churn: 0.53 s, 0.27 s halving). */
+ * the threshold was back (kt live_heap_churn: 0.53 s, 0.27 s halving).
+ * Below CC_THRESHOLD: the threshold starts at CC_MIN_THRESHOLD and may halve down to it only after a
+ * "pure" collection, one where at most 1 / CC_PURE_RATIO of what it traced was live; any other outcome
+ * puts it back to CC_THRESHOLD at least. Every buffered root of short-lived cyclic garbage holds its
+ * garbage until the collection, and the collection's garbage list holds one entry per object, so the
+ * threshold bounds that memory (kt cyclic_garbage, 4 objects per root: 4.4 -> 2.8 MiB peak). Collections
+ * that trace live data keep the CC_THRESHOLD floor (a 2500 floor for them: live_heap_churn +20% time). */
 #define CC_THRESHOLD 10000
+#define CC_MIN_THRESHOLD (CC_THRESHOLD / 4)
 #define CC_MAX_THRESHOLD (1u << 18)
 #define CC_PRODUCTIVE_RATIO 4
 #define CC_SHRINK_RATIO 2
-static size_t cc_threshold = CC_THRESHOLD;
+#define CC_PURE_RATIO 8
+static size_t cc_threshold = CC_MIN_THRESHOLD;
 static void adapt_threshold(size_t reclaimed) {
+    size_t live = cc_traced > reclaimed ? cc_traced - reclaimed : 0;
+    size_t floor = live * CC_PURE_RATIO <= cc_traced ? CC_MIN_THRESHOLD : CC_THRESHOLD;
     if (reclaimed * CC_PRODUCTIVE_RATIO < cc_traced) { if (cc_threshold < CC_MAX_THRESHOLD) cc_threshold *= 2; }
-    else if (reclaimed * CC_SHRINK_RATIO >= cc_traced) cc_threshold = cc_threshold / 2 > CC_THRESHOLD ? cc_threshold / 2 : CC_THRESHOLD;
+    else if (reclaimed * CC_SHRINK_RATIO >= cc_traced) cc_threshold /= 2;
+    if (cc_threshold < floor) cc_threshold = floor;
 }

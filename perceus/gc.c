@@ -41,6 +41,11 @@ static KxGcStats gc_stats;
 #define CC_MAJOR_GROWTH_RATIO 2
 #define CC_MAJOR_GROWTH_MIN 16     /* slabs: 1 MiB */
 #define CC_MAJOR_MULT_MAX 4
+/* Roots past the deferral limit before it is due. At CC_MAJOR_MULT_MAX = CC_MAJOR_TRACED_RATIO the limit is
+ * what the last major collection traced, and live-data churn that touches every old object defers about that
+ * many roots (kt live_heap_churn: the 200k list): without headroom a few young roots more decided whether
+ * another major collection re-traced the list to reclaim < 1%. */
+#define CC_MAJOR_HEADROOM CC_THRESHOLD
 static size_t cc_major_mult = 1;
 static PtrStack cc_deferred;       /* buffered roots left to the next major collection */
 static size_t cc_major_traced;     /* objects the last major collection traced */
@@ -53,7 +58,7 @@ static int grow_due(void) {
 static int major_due(void) {
     if (cc_deferred.len == 0) return 0;
     size_t at = cc_major_traced / CC_MAJOR_TRACED_RATIO;
-    return cc_deferred.len >= (at > CC_THRESHOLD ? at : CC_THRESHOLD) * cc_major_mult || grow_due();
+    return cc_deferred.len >= (at > CC_THRESHOLD ? at : CC_THRESHOLD) * cc_major_mult + CC_MAJOR_HEADROOM || grow_due();
 }
 
 static void collect_cycles(void);
@@ -116,6 +121,9 @@ static void collect_cycles(void) {
 #endif
     PtrStack roots = cc_roots; cc_roots = (PtrStack){0};   /* new possible roots go to a fresh buffer */
     if (major) {
+        /* The larger buffer takes the smaller one's roots: copying the deferred roots onto the roots kept
+         * both buffers at once (+5 MiB peak on zig cycles). Their order does not matter here. */
+        if (cc_deferred.len > roots.len) { PtrStack t = roots; roots = cc_deferred; cc_deferred = t; }
         for (size_t i = 0; i < cc_deferred.len; i++) stack_push(&roots, cc_deferred.items[i]);
         free(cc_deferred.items);
         cc_deferred = (PtrStack){0};

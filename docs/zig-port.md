@@ -127,7 +127,10 @@ of a million live objects was a pause of 170-340 ms, whatever the budget. The po
   only thing soundness rests on: `mark` and `scan` only choose the candidates. A member that
   fails stays, and so does all it reaches. What passes is garbage the program cannot reach any
   more: it is released and freed in steps, like the rest of the cycle (it used to be freed in
-  the same piece as the check, which made that piece twice as long).
+  the same piece as the check, which made that piece twice as long). A full collection
+  (`rt_gc_collect`, no pause budget) checks all its candidates as one batch: with batches, garbage
+  referenced from garbage of a later batch failed and waited for another cycle (at exit of
+  kt big_live_churn the whole 2M-node list, traced twice: 367 -> ~190 ms).
 - **Generations.** An object a cycle found live is old (header bit 40). A *minor* cycle, over
   the roots buffered since the last one, does not go into old objects, so it costs what the
   young objects behind its roots cost and not the live heap. Roots that are old, and the roots a
