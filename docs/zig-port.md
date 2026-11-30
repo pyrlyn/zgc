@@ -317,6 +317,22 @@ What differs from `epoch/gc.c` on the mutator side, and what the port had lost.
   are settled after the detection. Without it a cycle behind an edge the mutator removed between
   MarkGray and Scan stayed gray with its CRC and was never examined again (`deferredLostEdge` in
   `suite.zig`).
+- **Sigma test.** CollectWhite counts each set's member counts and member-to-member edges as it
+  builds the set (a separate pass over every member did it after the detection, as C does): a
+  count or edge that changes later changes by a logged operation on a member, which fails the set
+  in the Delta test. A reference from a newer set of the same detection into an older one is
+  credited to the older set: it counts as internal, validation goes newest set first, and the
+  older set is freed only once the newer one took those references with it. Without credits, a
+  large garbage structure that small garbage sets pointed into failed and was traced again by
+  the next detection (`kt-zig wide_graph_churn` exit drain: two full detections of 6M objects;
+  8.3 -> 6.0 s, `big_live_churn` 0.73 -> 0.48 s). C still tests without credits.
+- **Detection stacks.** MarkGray traces `c_marked` breadth-first instead of keeping a second work
+  stack of the same objects; Scan pushes gray children only (it pushed every marked child, and a
+  doubly linked list left one stale entry per node: the stack grew to the whole list); a large
+  detection's member buffer is handed to its candidate batch instead of copied. Exit drain of
+  `kt-zig huge_live_churn` (10M nodes): peak RSS 820 -> 740 MiB, 1.42 -> 1.25 s.
+- **Returns during `rt_gc_collect`.** The mutator frees the objects a full cycle returns while
+  that cycle still runs (`publishReturns` wakes it), not all of them after it.
 - `rt_gc_root_hint(null)` logs nothing (C logs a null entry, which the collector dereferences);
   `KX_GC_LOG_CAP` <= 0 is ignored, as in C.
 

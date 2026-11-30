@@ -248,6 +248,8 @@ is large it runs trial deletion; each white component becomes a candidate set. W
 each set gets the Sigma test (sum of member counts equals the member-to-member edges). All sets of one
 detection form one batch (one allocation), validated once a log handed over after the detection has been
 applied: the Delta test (no member dirty). Passing sets are freed, failing members are re-buffered.
+The Zig port counts Sigma while CollectWhite builds each set and credits references from a newer set of
+the same detection into an older one (validated newest first); see [`zig-port.md`](zig-port.md).
 
 The order matters. A candidate can be a live object: the trace counts an edge the mutator stored after the
 last applied log, and the object looks white. Sigma reads current fields but counts as of the
