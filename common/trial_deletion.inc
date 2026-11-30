@@ -196,8 +196,11 @@ static void release_lost(void) {
 #define CC_PURE_RATIO 8
 static size_t cc_threshold = CC_MIN_THRESHOLD;
 static void adapt_threshold(size_t reclaimed) {
-    size_t live = cc_traced > reclaimed ? cc_traced - reclaimed : 0;
-    size_t floor = live * CC_PURE_RATIO <= cc_traced ? CC_MIN_THRESHOLD : CC_THRESHOLD;
+    /* Mostly garbage: at most 1/CC_PURE_RATIO of what was traced stayed live. Not written as
+     * `live = traced > reclaimed ? traced - reclaimed : 0`: clang folds that into @llvm.usub.sat,
+     * which ZKotlin's JVM backend (--target jvm translates this collector) cannot translate. */
+    int pure = reclaimed >= cc_traced || (cc_traced - reclaimed) * CC_PURE_RATIO <= cc_traced;
+    size_t floor = pure ? CC_MIN_THRESHOLD : CC_THRESHOLD;
     if (reclaimed * CC_PRODUCTIVE_RATIO < cc_traced) { if (cc_threshold < CC_MAX_THRESHOLD) cc_threshold *= 2; }
     else if (reclaimed * CC_SHRINK_RATIO >= cc_traced) cc_threshold /= 2;
     if (cc_threshold < floor) cc_threshold = floor;
