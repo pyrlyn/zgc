@@ -123,6 +123,10 @@ const Class = struct {
 /// Free blocks a walk sorts per page taken: a walk never stalls an allocation for long (4096 blocks
 /// scattered over a large heap take about 0.25 ms), and still sorts more blocks than a page holds.
 const WALK_STEP: usize = 4096;
+/// How many blocks ahead a walk prefetches along the stride between the last two blocks it sorted.
+/// A wrong guess (a scattered list) costs one useless prefetch per block; in order, the walk stops
+/// waiting for memory on each block.
+const WALK_PREFETCH_BLOCKS: usize = 32;
 /// Bytes handed out between two walks at least.
 const WALK_GAP: usize = 4 * PAGE;
 
@@ -211,27 +215,50 @@ const Pages = struct {
             }
             const c = classAt(self.class);
             const cap = capacity(self.class % RT_CLASSES + 1);
-            while (self.unsorted) |b| {
+            var last: usize = 0;
+            // The list is sorted a run at a time: the blocks that follow each other on one page.
+            // Their links already chain them, so the run goes in front of the page's blocks with a
+            // single store, into its last block (a page whose blocks are all found needs none).
+            // Blocks freed in the order they were allocated come in runs of a page each, and the
+            // walk then only reads them.
+            while (self.unsorted) |first| {
                 if (budget == 0) return;
-                budget -= 1;
-                self.unsorted = link(b).*;
-                const pg = pageOf(b);
-                const off: u16 = @intCast(@intFromPtr(b) - @intFromPtr(pg));
+                const pg = pageOf(first);
                 if (pg.walk != self.walk) {
-                    pg.* = .{ .next = self.found, .prev = null, .walk = self.walk, .cls = pg.cls, .nfree = 0, .head = 0, .tail = off };
+                    pg.* = .{ .next = self.found, .prev = null, .walk = self.walk, .cls = pg.cls, .nfree = 0, .head = 0, .tail = 0 };
                     if (self.found) |f| f.prev = pg;
                     self.found = pg;
                 }
-                link(b).* = if (pg.head == 0) null else pg.block(pg.head);
-                pg.head = off;
-                pg.nfree += 1;
-                if (pg.nfree == cap and pg != c.page) {
+                const before = pg.head;
+                pg.head = @intCast(@intFromPtr(first) - @intFromPtr(pg));
+                var b = first;
+                var nfree = pg.nfree;
+                const next = while (true) {
+                    budget -= 1;
+                    nfree += 1;
+                    // A dependent pointer chase, but blocks freed in the order they were allocated
+                    // sit at a fixed stride: fetch the block that stride predicts ahead.
+                    const a = @intFromPtr(b);
+                    const ahead = a +% (a -% last) *% WALK_PREFETCH_BLOCKS;
+                    last = a;
+                    if (ahead != 0) @prefetch(@as([*]const u8, @ptrFromInt(ahead)), .{ .rw = .read });
+                    const n = link(b).*;
+                    const more = if (n) |p| pageOf(p) == pg else false;
+                    if (!more or budget == 0 or nfree == cap) break n;
+                    b = n.?;
+                };
+                self.unsorted = next;
+                pg.nfree = nfree;
+                if (nfree == cap and pg != c.page) {
                     if (pg.prev) |q| q.next = pg.next else self.found = pg.next;
                     if (pg.next) |n| n.prev = pg.prev;
                     pg.walk = 0;
                     pg.next = self.empty;
                     self.empty = pg;
+                    continue;
                 }
+                link(b).* = if (before == 0) null else pg.block(before);
+                if (before == 0) pg.tail = @intCast(@intFromPtr(b) - @intFromPtr(pg));
             }
             self.finish(classAt(self.class), self.class % RT_CLASSES + 1);
             self.class = NO_CLASS;

@@ -405,6 +405,14 @@ addresses, and generated code holds raw pointers, so an object can never be relo
   The next walk waits until the pages handed out since the last one began exceed, by 64 KiB, the
   bytes that walk left on the lists (a page the stock gives back to the class that emptied it
   counts as left), so walking costs at most one block per 8 bytes allocated.
+  The walk is a dependent pointer chase over the list, so it prefetches `WALK_PREFETCH_BLOCKS` (32)
+  blocks ahead along the stride between the last two blocks: blocks freed in allocation order sit
+  at a fixed stride, and `gc-phases-rc` 400000 went from 13.1 to 9.6 ns per object.
+  It sorts a run at a time, the blocks that follow each other on one page: their links already
+  chain them, so the run goes in front of the page's sorted blocks with one store into its last
+  block, and a page whose blocks are all found takes none. Blocks freed in allocation order come
+  in runs of a page, so the walk only reads them (`gc-phases-rc` 400000 x 24 rounds: 9.8 to 9.1
+  ns per object).
 
 Memory is never returned to the system, as in C.
 
