@@ -169,7 +169,11 @@ static void *page_alloc(size_t bytes) {
 typedef struct Slab { struct Slab *next, *prev; void *free; char *base, *bump; uint32_t live; uint16_t cls; uint8_t in_partial, resident; } Slab;
 #define SLAB_DIR_TOP (1u << (PAGE_BITS_LOG - 16))
 static Slab **slab_dir[SLAB_DIR_TOP];
-static Slab *slab_cur[CLASSES + 1], *slab_partial[CLASSES + 1], *slab_pool;
+/* slab_partial is FIFO: a slab joins at the tail when its first cell is freed and refill takes the head.
+ * LIFO handed refill the slab that had just got its single free cell, so under random frees (an LRU
+ * cache, a map with eviction) almost every allocation refilled (gc-churn-epoch 10 ns/op); from the head,
+ * the slab has collected frees for a whole round of the list. */
+static Slab *slab_cur[CLASSES + 1], *slab_partial[CLASSES + 1], *slab_partial_tail[CLASSES + 1], *slab_pool;
 static PtrStack slab_pending;
 static int slab_release = -1;
 #define SLAB_RESIDENT_KEEP 16   /* empty slabs kept resident in the pool (no madvise / refault churn); KX_GC_SLAB_KEEP */
@@ -191,7 +195,7 @@ static Slab *slab_new(void) {
 }
 static void partial_unlink(Slab *s, size_t cls) {
     if (s->prev) s->prev->next = s->next; else slab_partial[cls] = s->next;
-    if (s->next) s->next->prev = s->prev;
+    if (s->next) s->next->prev = s->prev; else slab_partial_tail[cls] = s->prev;
     s->next = s->prev = NULL; s->in_partial = 0;
 }
 static __attribute__((noinline)) void *slab_refill(size_t cls) {
@@ -228,8 +232,28 @@ static inline void slab_free(void *p, size_t cls) {
         if (s->in_partial) partial_unlink(s, cls);
         stack_push(&slab_pending, s);
     } else if (!s->in_partial) {
-        s->in_partial = 1; s->prev = NULL; s->next = slab_partial[cls];
-        if (s->next) s->next->prev = s; slab_partial[cls] = s;
+        s->in_partial = 1; s->next = NULL; s->prev = slab_partial_tail[cls];
+        if (s->prev) s->prev->next = s; else slab_partial[cls] = s;
+        slab_partial_tail[cls] = s;
+    }
+}
+/* Freed cells the mutator keeps per size class, newest first, up to HOT_CLASS_BYTES; their slabs still
+ * count them as live. Allocation takes the newest: a cell freed moments ago is in L1, while a slab's free
+ * list hands out cells freed long ago all over the heap, one dependent cache miss per allocation (Zig
+ * gc-churn-epoch: 8.6 ns/op against 1.9 for the region pools). Every boundary gives them back to their
+ * slabs (hot_drain), so an emptied slab is still released. */
+#define HOT_CLASS_BYTES 4096u   /* about a hundred 40-byte cells per class */
+static void *hot[CLASSES + 1];
+static size_t hot_bytes[CLASSES + 1];
+static inline void hot_free(void *p, size_t cls) {
+    if (hot_bytes[cls] + (cls << 3) > HOT_CLASS_BYTES) { slab_free(p, cls); return; }
+    *(void **)p = hot[cls]; hot[cls] = p; hot_bytes[cls] += cls << 3;
+    POISON((char *)p + 8, (cls << 3) - 8);
+}
+static void hot_drain(void) {
+    for (size_t cls = 0; cls <= CLASSES; cls++) {
+        while (hot[cls]) { void *p = hot[cls]; hot[cls] = *(void **)p; slab_free(p, cls); }
+        hot_bytes[cls] = 0;
     }
 }
 static int slab_cmp(const void *a, const void *b) { uintptr_t x = (uintptr_t)(*(Slab *const *)a)->base, y = (uintptr_t)(*(Slab *const *)b)->base; return x < y ? -1 : x > y; }
@@ -298,7 +322,10 @@ void *rt_alloc_trace(int64_t size) {
         return page_alloc(bytes);
     }
     if (__builtin_expect(slab_release < 0, 0)) { const char *e = getenv("KX_GC_SLAB_RELEASE"); slab_release = !(e && *e == '0'); }
-    if (slab_release) return slab_alloc(cls);
+    if (slab_release) {
+        if ((p = hot[cls])) { UNPOISON(p, cls << 3); hot[cls] = *(void **)p; hot_bytes[cls] -= cls << 3; return p; }
+        return slab_alloc(cls);
+    }
     p = free_list[cls];
     if (p) { UNPOISON(p, cls << 3); free_list[cls] = *(void **)p; return p; }
     if (bump + (cls << 3) > bump_end) { bump = page_alloc(PAGE); bump_end = bump + PAGE; }
@@ -341,7 +368,7 @@ void rt_free_trace(void *p, int64_t size) {
         big_release(p, bytes);
         return;
     }
-    if (slab_release > 0) { slab_free(p, cls); return; }
+    if (slab_release > 0) { hot_free(p, cls); return; }
     *(void **)p = free_list[cls]; free_list[cls] = p;
     POISON((char *)p + 8, (cls << 3) - 8);
 }
@@ -556,6 +583,7 @@ __attribute__((noinline)) static void boundary(void) {
     if (free_budget_ns < 0) { const char *e = getenv("KX_GC_FREE_BUDGET_US"); free_budget_ns = e && *e ? atoll(e) * 1000 : (q_target_ns / 2 > FREE_BUDGET_MIN_NS ? q_target_ns / 2 : FREE_BUDGET_MIN_NS); }
     if (boundary_keep < 0) { const char *e = getenv("KX_GC_BOUNDARY_KEEP"); boundary_keep = e && *e ? atoll(e) : BOUNDARY_KEEP_DEFAULT; if (boundary_keep < 0) boundary_keep = 0; }
     process_returns(free_budget_ns, t0, (size_t)boundary_keep);
+    hot_drain();
     slab_flush();
     if (rt_nanos() - t0 > dbg_bmax) dbg_bmax = rt_nanos() - t0;
     note_pause(t0);
@@ -1601,6 +1629,7 @@ void rt_gc_collect(void) {
         if (!had_ops && !returned && !(cur && (cur->n || cur->frees.len))) break;
     }
     free_held(1);   /* the queue is empty and every handed log applied */
+    hot_drain();
     dbg_exit_ns = rt_nanos() - t0;
     note_pause(t0);
     in_boundary = 0;

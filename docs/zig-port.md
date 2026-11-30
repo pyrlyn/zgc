@@ -307,6 +307,10 @@ What differs from `epoch/gc.c` on the mutator side, and what the port had lost.
 - **Slabs.** A slab emptied between two boundaries is reused by the next refill instead of
   waiting for the boundary's flush, and a flush gives at most 64 slabs back to the system.
   `gc-phases-epoch` took a new slab for each size class meanwhile: 309 MB, now 28 MB.
+  Both ports keep up to 4 KiB of freed cells per class on the mutator (`HOT_CLASS_BYTES`) and
+  allocate the newest first; the boundary (and `rt_gc_collect`) hands them back to their slabs. The
+  partial list is FIFO: as LIFO, refill took the slab that had just got its single free cell, and
+  random frees refilled at almost every allocation (`gc-churn-epoch` 10.2 -> 2.7 ns/op).
 - **MarkGray** records every object it grays (C `tw->marked`), not only the roots, so that all
   are settled after the detection. Without it a cycle behind an edge the mutator removed between
   MarkGray and Scan stayed gray with its CRC and was never examined again (`deferredLostEdge` in

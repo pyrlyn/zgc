@@ -120,6 +120,12 @@ const SLAB_RESIDENT_KEEP: i64 = 16;
 /// and a mass death empties hundreds at once. The rest stay in `slab_pending`, where `slabRefill`
 /// takes them from.
 const SLAB_FLUSH_MAX: usize = 64;
+/// Bytes of freed cells per size class the mutator keeps in `Mutator.hot` (about a hundred 40-byte
+/// cells, one 4 KiB cell) before frees go to the cell's slab. Allocation takes the newest of them: a cell
+/// freed moments ago is in L1, while a slab's free list hands out cells freed long ago all over the heap,
+/// one dependent cache miss per allocation (gc-churn-epoch: 8.6 ns/op against 1.9 for the region pools).
+/// Every boundary gives them back to their slabs, so an emptied slab is still released.
+const HOT_CLASS_BYTES: usize = 4096;
 
 const Slab = extern struct {
     next: ?*Slab = null,
@@ -136,7 +142,12 @@ const Slab = extern struct {
 var slab_chunk: ?[*]u8 = null;
 var slab_chunk_end: [*]u8 = undefined;
 var slab_dir: [SLAB_DIR_TOP]?[*]?*Slab = @splat(null);
+/// FIFO: a slab joins at the tail when its first cell is freed and `slabRefill` takes the head. LIFO
+/// handed refill the slab that had just got its single free cell, so under random frees (an LRU cache,
+/// a map with eviction) almost every allocation refilled (gc-churn-epoch 10 ns/op); from the head, the
+/// slab has collected frees for a whole round of the list.
 var slab_partial: [CLASSES + 1]?*Slab = @splat(null);
+var slab_partial_tail: [CLASSES + 1]?*Slab = @splat(null);
 var slab_pool: ?*Slab = null;
 var slab_pending = obj.PtrStack{};
 var slab_keep: i64 = -1;
@@ -205,7 +216,7 @@ fn slabNew() *Slab {
 
 fn partialUnlink(s: *Slab, cls: usize) void {
     if (s.prev) |prev| prev.next = s.next else slab_partial[cls] = s.next;
-    if (s.next) |next| next.prev = s.prev;
+    if (s.next) |next| next.prev = s.prev else slab_partial_tail[cls] = s.prev;
     s.next = null;
     s.prev = null;
     s.in_partial = 0;
@@ -284,6 +295,28 @@ inline fn slabAlloc(cls: usize) *anyopaque {
     return slabRefill(cls);
 }
 
+/// Freed cells kept by the mutator (see HOT_CLASS_BYTES); their slabs still count them as live.
+inline fn hotFree(p: *anyopaque, cls: usize) void {
+    const cb = classBytes(cls);
+    if (mut.hot_bytes[cls] + cb > HOT_CLASS_BYTES) return slabFree(p, cls);
+    const next: *?*anyopaque = @ptrCast(@alignCast(p));
+    next.* = mut.hot[cls];
+    mut.hot[cls] = p;
+    mut.hot_bytes[cls] += cb;
+}
+
+/// Hands every cell of `Mutator.hot` back to its slab.
+fn hotDrain() void {
+    for (&mut.hot, &mut.hot_bytes, 0..) |*head, *bytes, cls| {
+        while (head.*) |p| {
+            const next: *?*anyopaque = @ptrCast(@alignCast(p));
+            head.* = next.*;
+            slabFree(p, cls);
+        }
+        bytes.* = 0;
+    }
+}
+
 inline fn slabFree(p: *anyopaque, cls: usize) void {
     // C slab_free does not null-check slab_of: a traced cell always has a slab.
     const s = slabOf(p).?;
@@ -300,10 +333,10 @@ inline fn slabFree(p: *anyopaque, cls: usize) void {
         slab_pending.push(s);
     } else if (s.in_partial == 0) {
         s.in_partial = 1;
-        s.prev = null;
-        s.next = slab_partial[cls];
-        if (s.next) |n| n.prev = s;
-        slab_partial[cls] = s;
+        s.next = null;
+        s.prev = slab_partial_tail[cls];
+        if (s.prev) |last| last.next = s else slab_partial[cls] = s;
+        slab_partial_tail[cls] = s;
     }
 }
 
@@ -446,7 +479,15 @@ pub inline fn allocTrace(size: i64) ?*anyopaque {
         @branchHint(.unlikely);
         initSlabRelease();
     }
-    if (mut.slab_release != 0) return slabAlloc(cls);
+    if (mut.slab_release != 0) {
+        if (mut.hot[cls]) |p| {
+            const next: *?*anyopaque = @ptrCast(@alignCast(p));
+            mut.hot[cls] = next.*;
+            mut.hot_bytes[cls] -= classBytes(cls);
+            return p;
+        }
+        return slabAlloc(cls);
+    }
     return allocNoSlab(cls);
 }
 
@@ -467,7 +508,7 @@ pub inline fn freeTrace(p: ?*anyopaque, size: i64) void {
         return;
     }
     if (mut.slab_release > 0) {
-        slabFree(q, cls);
+        hotFree(q, cls);
         return;
     }
     const next: *?*anyopaque = @ptrCast(@alignCast(q));
@@ -532,6 +573,9 @@ const Mutator = struct {
     slab_release: i32 = -1,
     slab_cur: [CLASSES + 1]?*Slab = @splat(null),
     free_list: [CLASSES + 1]?*anyopaque = @splat(null),
+    /// Per size class, freed cells not yet back in their slab, newest first (HOT_CLASS_BYTES).
+    hot: [CLASSES + 1]?*anyopaque = @splat(null),
+    hot_bytes: [CLASSES + 1]usize = @splat(0),
 };
 var mut: Mutator = .{};
 
@@ -1929,6 +1973,7 @@ noinline fn boundary() void {
     // A boundary that spent its time waiting still frees for FREE_BUDGET_MIN_NS: otherwise all it
     // frees is one chunk, and the rest goes a few per allocation in `freePaced`.
     processReturns(@max(t0 + freeBudgetNs(), host.rt_nanos() + FREE_BUDGET_MIN_NS));
+    hotDrain();
     slabFlush();
     obj.statsAddPause(&gc_st, host.rt_nanos() - t0);
     mut.in_boundary = false;
@@ -1983,6 +2028,7 @@ pub export fn rt_gc_collect() void {
         if (!had and returned == 0 and !(mut.cur != null and (mut.cur.?.n != 0 or mut.cur.?.frees.len != 0))) break;
     }
     freeHeld(true); // the queue is empty and every handed log applied
+    hotDrain();
     obj.statsAddPause(&gc_st, host.rt_nanos() - t0);
     mut.in_boundary = false;
 }

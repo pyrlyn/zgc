@@ -259,7 +259,12 @@ macOS `leaks` builds), or any build with `KX_GC_EXIT_DRAIN=1`.
 
 Traced objects use 64 KiB-aligned size-class slabs registered in a page bitmap (one bit per 64 KiB page,
 256 MiB of lazily touched virtual memory), so the collector recognizes traced pointers without
-dereferencing them (acyclic objects may be freed concurrently). The unit test `gc_unit.c`
+dereferencing them (acyclic objects may be freed concurrently). A class allocates first from up to
+4 KiB of cells the mutator freed since the last boundary (newest first, still in the cache; each
+boundary hands them back to their slabs), then from its current slab, then from its partial slabs
+oldest first (a slab joins the tail when its first cell is freed, so refill gets one that has had time
+to collect frees). Random free-and-replace (`gc-churn-epoch`) went from 10.2 to 2.7 ns per operation.
+The unit test `gc_unit.c`
 (immediate-RC protocol) is skipped for `deferred` implementations.
 
 ## 8. Statistics and environment
