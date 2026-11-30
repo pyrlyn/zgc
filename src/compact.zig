@@ -16,12 +16,21 @@
 //! memory: the header is read and written as two u32 halves (never as u64); one growable array with u32 length and
 //! capacity (so below 2^32 entries) is the root buffer and, above the roots, the work list of every phase; traversal
 //! is iterative (a chain of 10^6 objects needs no stack); the collection runs out of line, so the mutator's call into
-//! rt_cc_possible_root stays a few instructions. Objects come from libc malloc (on --target=js
-//! compiler/runtime/js/libc.c): no regions, no pools, no statistics, no clock, no environment, single-threaded.
+//! rt_cc_possible_root stays a few instructions. On wasm (--target=js) objects come from libc malloc
+//! (compiler/runtime/js/libc.c): no regions, no pools; natively from the shared region pools (`pooled`). No
+//! statistics, no clock, no environment, single-threaded.
 const builtin = @import("builtin");
 const kx = @import("kxgc");
 const host = @import("host");
 const leak = @import("leakcheck");
+const regions = @import("common/regions.zig");
+
+/// Natively, objects come from the shared region pools (common/regions.zig) like every other collector's: libc
+/// malloc cost ~17x the pool per random free-and-replace, and macOS malloc never lets memory freed by one size
+/// class serve another (3x the peak RSS of a pool when the object size changes phase by phase). On wasm, which
+/// is what --target=js builds (`zig build gc-bc -Dtarget=wasm32-wasi`), objects stay on libc malloc: no pool code
+/// in the JavaScript output.
+const pooled = !builtin.cpu.arch.isWasm();
 
 pub const name = "compact";
 pub const caps = .{ .cycles = true, .precise = true, .asan = true, .deferred = false };
@@ -39,10 +48,16 @@ const PURPLE: u32 = kx.PURPLE;
 const BUF: u32 = @intCast(kx.BUF_BIT >> kx.COLOR_SHIFT);
 
 /// Roots buffered before a collection starts. An unproductive collection (it freed less than a quarter of what
-/// it traced, as when every root leads into one big live structure) doubles it, up to THRESHOLD_MAX; a productive one
-/// resets it. A small minimum keeps the garbage between collections, and so the memory it holds, small.
+/// it traced, as when every root leads into one big live structure) doubles it, up to THRESHOLD_MAX. A pure one (at
+/// most 1 / PURE_RATIO of what it traced was live) resets it: a small minimum keeps the garbage between
+/// collections, and so the memory it holds, small. One that freed at least 1 / SHRINK_RATIO but traced live data
+/// too halves it, down to THRESHOLD_MIN; in between it stays. A reset after any productive collection re-traced a
+/// live structure behind the roots at 1000, 2000, 4000, ... roots until the threshold was back
+/// (bench/native/cycles.zig shared_200k: 136 ns per cycle, 74 halving; perceus, which halves too, 40).
 pub const THRESHOLD_MIN: u32 = 1000;
 pub const THRESHOLD_MAX: u32 = 1 << 18;
+pub const SHRINK_RATIO: u32 = 2;
+pub const PURE_RATIO: u32 = 8;
 /// Threshold while a collection runs: releases of the garbage's fields buffer new roots but never start another.
 const COLLECTING: u32 = ~@as(u32, 0);
 pub const INITIAL_CAPACITY: u32 = 256;
@@ -198,22 +213,32 @@ noinline fn collect() void {
     const m = len - end;
     @memmove(buf.?[0..m], buf.?[end..len]);
     len = m;
-    threshold = if (g < s / 4) @min(t * 2, THRESHOLD_MAX) else THRESHOLD_MIN;
+    threshold = if (g < s / 4)
+        @min(t * 2, THRESHOLD_MAX)
+    else if ((s - g) * PURE_RATIO <= s)
+        THRESHOLD_MIN
+    else if (g >= s / SHRINK_RATIO)
+        @max(t / 2, THRESHOLD_MIN)
+    else
+        t;
 }
 
 pub inline fn allocTrace(size: i64) ?*anyopaque {
+    if (comptime pooled) return regions.rtAllocTrace(size);
     leak.add(1);
     return host.malloc(@intCast(size));
 }
 pub inline fn freeTrace(p: ?*anyopaque, size: i64) void {
-    _ = size;
+    if (comptime pooled) return regions.rtFreeTrace(p, size);
     leak.add(-1);
     host.free(p);
 }
 pub export fn rt_alloc(size: i64) ?*anyopaque {
+    if (comptime pooled) return regions.rtAlloc(size);
     return allocTrace(size);
 }
 pub export fn rt_free(p: ?*anyopaque, size: i64) void {
+    if (comptime pooled) return regions.rtFree(p, size);
     freeTrace(p, size);
 }
 pub export fn rt_alloc_trace(size: i64) ?*anyopaque {

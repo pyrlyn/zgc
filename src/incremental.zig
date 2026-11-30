@@ -96,144 +96,9 @@ inline fn word1(p: *anyopaque) *usize {
     return @ptrCast(@alignCast(@as([*]u8, @ptrCast(p)) + obj.VTAB_OFFSET));
 }
 
-/// A set of object addresses: a bitmap per 16 KiB of address space that holds a member, found
-/// through a hash table. Whether an object is a member is kept in its header by the callers.
-const SET_SHIFT: u6 = 14;
-const SET_WORDS: usize = (1 << SET_SHIFT) / 8 / 64;
-/// A pool block of the largest size class.
-const SET_BYTES: usize = SET_WORDS * 8;
-const Bits = [SET_WORDS]u64;
-const NO_KEY = std.math.maxInt(usize);
-
-const PageSet = struct {
-    keys: [*]usize = undefined,
-    maps: [*]*Bits = undefined,
-    len: usize = 0,
-    cap: usize = 0,
-    /// Open addressing; 0 or the index of the page plus one.
-    table: [*]u32 = undefined,
-    slots: usize = 0,
-    count: usize = 0,
-    last_key: usize = NO_KEY,
-    last: *Bits = undefined,
-
-    inline fn bitOf(a: usize) usize {
-        return (a >> 3) & (SET_WORDS * 64 - 1);
-    }
-
-    /// `p` must not be a member.
-    inline fn add(self: *PageSet, p: *anyopaque) void {
-        const a = @intFromPtr(p);
-        if (a >> SET_SHIFT != self.last_key) {
-            @branchHint(.unlikely);
-            _ = self.lookup(a >> SET_SHIFT, true);
-        }
-        const i = bitOf(a);
-        self.last[i >> 6] |= @as(u64, 1) << @intCast(i & 63);
-        self.count += 1;
-    }
-
-    /// `p` must be a member.
-    fn remove(self: *PageSet, p: *anyopaque) void {
-        const a = @intFromPtr(p);
-        if (a >> SET_SHIFT != self.last_key and !self.lookup(a >> SET_SHIFT, false)) return;
-        const i = bitOf(a);
-        self.last[i >> 6] &= ~(@as(u64, 1) << @intCast(i & 63));
-        self.count -= 1;
-    }
-
-    inline fn slotOf(self: *const PageSet, key: usize) usize {
-        const h = key *% @as(usize, @truncate(0x9E3779B97F4A7C15));
-        return (h ^ (h >> 15)) & (self.slots - 1);
-    }
-
-    /// Makes the page of `key` the last one looked up; false when it has none and `insert` is off.
-    noinline fn lookup(self: *PageSet, key: usize, insert: bool) bool {
-        if (self.slots != 0) {
-            var i = self.slotOf(key);
-            while (self.table[i] != 0) : (i = (i + 1) & (self.slots - 1)) {
-                const e = self.table[i] - 1;
-                if (self.keys[e] != key) continue;
-                self.last_key = key;
-                self.last = self.maps[e];
-                return true;
-            }
-        }
-        if (!insert) return false;
-        if (self.len == self.cap) {
-            const cap = if (self.cap == 0) 64 else self.cap * 2;
-            const k = if (self.cap == 0) host.malloc(cap * @sizeOf(usize)) else host.realloc(@ptrCast(self.keys), cap * @sizeOf(usize));
-            const m = if (self.cap == 0) host.malloc(cap * @sizeOf(*Bits)) else host.realloc(@ptrCast(self.maps), cap * @sizeOf(*Bits));
-            self.keys = @ptrCast(@alignCast(k));
-            self.maps = @ptrCast(@alignCast(m));
-            self.cap = cap;
-        }
-        // The pool may come back here for memory (`onGrow`): not for a cycle, this set is in pieces.
-        set_growing = true;
-        const map: *Bits = @ptrCast(@alignCast(regions.metaAllocTrace(SET_BYTES)));
-        set_growing = false;
-        map.* = @splat(0);
-        self.keys[self.len] = key;
-        self.maps[self.len] = map;
-        self.len += 1;
-        if (self.len * 2 > self.slots) self.rehash() else self.place(self.len - 1);
-        self.last_key = key;
-        self.last = map;
-        return true;
-    }
-
-    fn place(self: *PageSet, e: usize) void {
-        var i = self.slotOf(self.keys[e]);
-        while (self.table[i] != 0) i = (i + 1) & (self.slots - 1);
-        self.table[i] = @intCast(e + 1);
-    }
-
-    fn rehash(self: *PageSet) void {
-        if (self.slots != 0) host.free(@ptrCast(self.table));
-        self.slots = if (self.slots == 0) 128 else self.slots * 2;
-        self.table = @ptrCast(@alignCast(host.calloc(self.slots * @sizeOf(u32))));
-        var e: usize = 0;
-        while (e < self.len) : (e += 1) self.place(e);
-    }
-
-    fn clear(self: *PageSet) void {
-        var e: usize = 0;
-        while (e < self.len) : (e += 1) regions.metaFreeTrace(self.maps[e], SET_BYTES);
-        if (self.cap != 0) {
-            host.free(@ptrCast(self.keys));
-            host.free(@ptrCast(self.maps));
-        }
-        if (self.slots != 0) host.free(@ptrCast(self.table));
-        self.* = .{};
-    }
-};
-
-/// A walk over a set nothing is added to meanwhile; members may be removed, and those removed
-/// before the walk reaches them are not returned.
-const Cursor = struct {
-    page: usize = 0,
-    word: usize = 0,
-    left: u64 = 0,
-
-    fn next(c: *Cursor, s: *const PageSet) ?*anyopaque {
-        while (true) {
-            if (c.left != 0) {
-                const live = c.left & s.maps[c.page][c.word - 1];
-                c.left = live & (live -% 1);
-                if (live == 0) continue;
-                const b: usize = @ctz(live);
-                return @ptrFromInt((s.keys[c.page] << SET_SHIFT) + ((c.word - 1) * 64 + b) * 8);
-            }
-            if (c.word == SET_WORDS) {
-                c.page += 1;
-                c.word = 0;
-            }
-            if (c.page >= s.len) return null;
-            c.left = s.maps[c.page][c.word];
-            c.word += 1;
-        }
-    }
-};
+const page_set = @import("common/page_set.zig");
+const PageSet = page_set.PageSet;
+const Cursor = page_set.Cursor;
 
 const Phase = enum {
     idle,
@@ -259,7 +124,6 @@ var seen = PageSet{};
 /// The possible roots only a major cycle can decide: old objects, and the roots a minor cycle let
 /// go of after it had stopped at an old object.
 var deferred = PageSet{};
-var set_growing = false;
 var cur = Cursor{};
 var cur_in_seen = false;
 /// Held objects still to traverse (`mark`, `scan`) or the batch members to (`collect`).
@@ -277,8 +141,8 @@ var free_i: usize = 0;
 var free_n: usize = 0;
 var batch_more = false;
 
-var threshold: usize = td_mod.CC_THRESHOLD;
-var cc_trigger: usize = td_mod.CC_THRESHOLD;
+var threshold: usize = td_mod.CC_MIN_THRESHOLD;
+var cc_trigger: usize = td_mod.CC_MIN_THRESHOLD;
 var cc_running: bool = false;
 var cc_budget_ns: i64 = -1;
 var gc_stats = kx.Stats{};
@@ -478,7 +342,7 @@ fn sweepDue() bool {
 /// program may be buffering nothing: the roots of old objects stay buffered, their decrements do
 /// not come here, so what the heap's growth makes due starts here, and an unfinished cycle goes on.
 fn onGrow() void {
-    if (cc_running or set_growing or host.rt_rel_draining != 0) return;
+    if (cc_running or page_set.growing or host.rt_rel_draining != 0) return;
     if (phase != .idle) {
         if (regions.debugPoolPages() - step_pages < GROW_STEP) return;
     } else if (deferred.count == 0 or !(sweepDue() or growDue())) return;
@@ -581,14 +445,13 @@ fn step(budget_ns: i64, full: bool, drain: bool) void {
                     major_traced = cycle_traced;
                     major_pages = regions.debugPoolPages();
                     sweep_pages = major_pages;
-                } else if (cycle_reclaimed * td_mod.CC_PRODUCTIVE_RATIO < cycle_traced) {
-                    if (threshold < td_mod.CC_MAX_THRESHOLD) threshold *= 2;
-                } else if (cycle_reclaimed * 2 >= cycle_traced) {
-                    // Not back to CC_THRESHOLD after any productive cycle (C): with a large live
+                } else {
+                    // Halved, not back to CC_THRESHOLD, after a productive cycle: with a large live
                     // structure behind the roots the threshold then went 10000, 20000, 40000,
                     // 10000, ... and two cycles of three traced the structure for little
-                    // (cycles shared_200k: 141 ns a cycle, 96 with this).
-                    threshold = @max(td_mod.CC_THRESHOLD, threshold / 2);
+                    // (cycles shared_200k: 141 ns a cycle, 96 with this). Below CC_THRESHOLD only
+                    // after pure garbage (td_mod.CC_MIN_THRESHOLD).
+                    threshold = td_mod.nextThreshold(threshold, cycle_traced, cycle_reclaimed);
                 }
                 phase = .idle;
             },
@@ -768,27 +631,37 @@ fn collect() bool {
         batch.len = 0;
         var visited: usize = 0;
         var more = true;
-        while (batch.len < batch_max and visited < batch_max) {
-            const s = nextHeld() orelse {
-                more = false;
-                break;
-            };
-            visited += 1;
-            const v = obj.header(s).*;
-            if (v & CAND != 0) continue; // joined this batch from another seed
-            if (v & DEAD != 0) {
-                letGo(s, v);
-                freeDead(s);
-            } else if (v & obj.CNT_MASK == 0 or v & LIVE != 0) {
-                // Live, or its release is in progress up the stack and frees it.
-                letGo(s, v);
-            } else {
-                join(s, v);
-                while (work.len != 0) {
-                    const x = work.pop().?;
-                    if (obj.vtab(x).trav) |trav| trav(x, batchChild);
+        var limit = batch_max;
+        while (true) {
+            while (batch.len < limit and visited < limit) {
+                const s = nextHeld() orelse {
+                    more = false;
+                    break;
+                };
+                visited += 1;
+                const v = obj.header(s).*;
+                if (v & CAND != 0) continue; // joined this batch from another seed
+                if (v & DEAD != 0) {
+                    letGo(s, v);
+                    freeDead(s);
+                } else if (v & obj.CNT_MASK == 0 or v & LIVE != 0) {
+                    // Live, or its release is in progress up the stack and frees it.
+                    letGo(s, v);
+                } else {
+                    join(s, v);
+                    while (work.len != 0) {
+                        const x = work.pop().?;
+                        if (obj.vtab(x).trav) |trav| trav(x, batchChild);
+                    }
                 }
             }
+            // A full step (`rt_gc_collect`) has no pause to bound: a batch that would fail takes
+            // in more seeds, twice as many each time, while there are any, so garbage is not
+            // failed for a reference from garbage a later batch would hold (kt big_live_churn: at
+            // exit the 2M-node list failed whole for its first node, which only random links reach,
+            // and a second major cycle traced it again). One that passes stays CC_BATCH seeds.
+            if (!step_full or !more or !anyExternal()) break;
+            limit = 2 * @max(limit, batch.len);
         }
         var i: usize = 0;
         while (i < batch.len) : (i += 1) {
@@ -808,6 +681,16 @@ fn collect() bool {
         free_n = 0;
         if (spentN(batch.len + visited)) return false;
     }
+}
+
+/// A batch member has more references than the batch holds to it.
+fn anyExternal() bool {
+    var i: usize = 0;
+    while (i < batch.len) : (i += 1) {
+        const v = obj.header(batch.at(i).?).*;
+        if (v & CAND != 0 and external(v)) return true;
+    }
+    return false;
 }
 
 inline fn join(x: *anyopaque, v: u64) void {

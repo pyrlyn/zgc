@@ -122,6 +122,12 @@ const SLAB_RESIDENT_KEEP: i64 = 16;
 /// and a mass death empties hundreds at once. The rest stay in `slab_pending`, where `slabRefill`
 /// takes them from.
 const SLAB_FLUSH_MAX: usize = 64;
+/// Bytes of freed cells per size class the mutator keeps in `Mutator.hot` (about a hundred 40-byte
+/// cells, one 4 KiB cell) before frees go to the cell's slab. Allocation takes the newest of them: a cell
+/// freed moments ago is in L1, while a slab's free list hands out cells freed long ago all over the heap,
+/// one dependent cache miss per allocation (gc-churn-epoch: 8.6 ns/op against 1.9 for the region pools).
+/// Every boundary gives them back to their slabs, so an emptied slab is still released.
+const HOT_CLASS_BYTES: usize = 4096;
 
 const Slab = extern struct {
     next: ?*Slab = null,
@@ -138,7 +144,12 @@ const Slab = extern struct {
 var slab_chunk: ?[*]u8 = null;
 var slab_chunk_end: [*]u8 = undefined;
 var slab_dir: [SLAB_DIR_TOP]?[*]?*Slab = @splat(null);
+/// FIFO: a slab joins at the tail when its first cell is freed and `slabRefill` takes the head. LIFO
+/// handed refill the slab that had just got its single free cell, so under random frees (an LRU cache,
+/// a map with eviction) almost every allocation refilled (gc-churn-epoch 10 ns/op); from the head, the
+/// slab has collected frees for a whole round of the list.
 var slab_partial: [CLASSES + 1]?*Slab = @splat(null);
+var slab_partial_tail: [CLASSES + 1]?*Slab = @splat(null);
 var slab_pool: ?*Slab = null;
 var slab_pending = obj.PtrStack{};
 var slab_keep: i64 = -1;
@@ -207,7 +218,7 @@ fn slabNew() *Slab {
 
 fn partialUnlink(s: *Slab, cls: usize) void {
     if (s.prev) |prev| prev.next = s.next else slab_partial[cls] = s.next;
-    if (s.next) |next| next.prev = s.prev;
+    if (s.next) |next| next.prev = s.prev else slab_partial_tail[cls] = s.prev;
     s.next = null;
     s.prev = null;
     s.in_partial = 0;
@@ -286,6 +297,28 @@ inline fn slabAlloc(cls: usize) *anyopaque {
     return slabRefill(cls);
 }
 
+/// Freed cells kept by the mutator (see HOT_CLASS_BYTES); their slabs still count them as live.
+inline fn hotFree(p: *anyopaque, cls: usize) void {
+    const cb = classBytes(cls);
+    if (mut.hot_bytes[cls] + cb > HOT_CLASS_BYTES) return slabFree(p, cls);
+    const next: *?*anyopaque = @ptrCast(@alignCast(p));
+    next.* = mut.hot[cls];
+    mut.hot[cls] = p;
+    mut.hot_bytes[cls] += cb;
+}
+
+/// Hands every cell of `Mutator.hot` back to its slab.
+fn hotDrain() void {
+    for (&mut.hot, &mut.hot_bytes, 0..) |*head, *bytes, cls| {
+        while (head.*) |p| {
+            const next: *?*anyopaque = @ptrCast(@alignCast(p));
+            head.* = next.*;
+            slabFree(p, cls);
+        }
+        bytes.* = 0;
+    }
+}
+
 inline fn slabFree(p: *anyopaque, cls: usize) void {
     // C slab_free does not null-check slab_of: a traced cell always has a slab.
     const s = slabOf(p).?;
@@ -302,10 +335,10 @@ inline fn slabFree(p: *anyopaque, cls: usize) void {
         slab_pending.push(s);
     } else if (s.in_partial == 0) {
         s.in_partial = 1;
-        s.prev = null;
-        s.next = slab_partial[cls];
-        if (s.next) |n| n.prev = s;
-        slab_partial[cls] = s;
+        s.next = null;
+        s.prev = slab_partial_tail[cls];
+        if (s.prev) |last| last.next = s else slab_partial[cls] = s;
+        slab_partial_tail[cls] = s;
     }
 }
 
@@ -448,7 +481,15 @@ pub inline fn allocTrace(size: i64) ?*anyopaque {
         @branchHint(.unlikely);
         initSlabRelease();
     }
-    if (mut.slab_release != 0) return slabAlloc(cls);
+    if (mut.slab_release != 0) {
+        if (mut.hot[cls]) |p| {
+            const next: *?*anyopaque = @ptrCast(@alignCast(p));
+            mut.hot[cls] = next.*;
+            mut.hot_bytes[cls] -= classBytes(cls);
+            return p;
+        }
+        return slabAlloc(cls);
+    }
     return allocNoSlab(cls);
 }
 
@@ -469,7 +510,7 @@ pub inline fn freeTrace(p: ?*anyopaque, size: i64) void {
         return;
     }
     if (mut.slab_release > 0) {
-        slabFree(q, cls);
+        hotFree(q, cls);
         return;
     }
     const next: *?*anyopaque = @ptrCast(@alignCast(q));
@@ -534,6 +575,9 @@ const Mutator = struct {
     slab_release: i32 = -1,
     slab_cur: [CLASSES + 1]?*Slab = @splat(null),
     free_list: [CLASSES + 1]?*anyopaque = @splat(null),
+    /// Per size class, freed cells not yet back in their slab, newest first (HOT_CLASS_BYTES).
+    hot: [CLASSES + 1]?*anyopaque = @splat(null),
+    hot_bytes: [CLASSES + 1]usize = @splat(0),
 };
 var mut: Mutator = .{};
 
@@ -963,11 +1007,108 @@ const Batch = struct {
     first_id: u64 = 0,
     nsets: usize = 0,
     ends: []usize = &.{},
-    members: []?*anyopaque = &.{},
+    /// The members' chunks (see `Members`); a chunk is handed back by `validateReady` once its sets are
+    /// tested.
+    chunks: []?*anyopaque = &.{},
+    /// Per set, the references into it from newer sets of this batch that its Sigma test counted as
+    /// internal (`collectWhite`); null when there are none. `validate` frees a set only once every
+    /// one of them went away with its source set.
+    credits: ?[*]usize = null,
 };
 var cands: ?*Batch = null;
 var cands_tail: ?*Batch = null;
-var cw_m = obj.PtrStack{};
+/// The members of a detection's candidate sets, kept in return-list chunks (`RetChunk`) rather
+/// than one array: `validateReady` hands each chunk to the mutator as the list of the members it freed
+/// once every set in it was tested, so a freed member is not copied into a second list, the chunk
+/// is freed as the mutator frees its objects, and the list grows a chunk at a time. As a PtrStack
+/// an exit drain's 10M members took 128 MiB grown by realloc doubling (both blocks resident while
+/// it copied), and their return chunks another 80 MiB while the batch's array was still held.
+const Members = struct {
+    /// The chunks, in order; member `g` is item `g % RET_CHUNK` of chunk `g / RET_CHUNK`. A chunk's
+    /// `len` says full until `seal`.
+    chunks: obj.PtrStack = .{},
+    /// The last chunk's items and how many are filled (`push` costs what a PtrStack push does).
+    items: [*]*anyopaque = undefined,
+    fill: usize = RET_CHUNK,
+
+    inline fn push(m: *Members, p: *anyopaque) void {
+        if (m.fill == RET_CHUNK) {
+            @branchHint(.unlikely);
+            m.grow();
+        }
+        m.items[m.fill] = p;
+        m.fill += 1;
+    }
+
+    noinline fn grow(m: *Members) void {
+        const fresh: *RetChunk = @ptrCast(@alignCast(host.malloc(@sizeOf(RetChunk))));
+        fresh.next = null;
+        fresh.len = RET_CHUNK;
+        m.chunks.push(fresh);
+        m.items = &fresh.items;
+        m.fill = 0;
+    }
+
+    fn count(m: *const Members) usize {
+        return if (m.chunks.len == 0) 0 else (m.chunks.len - 1) * RET_CHUNK + m.fill;
+    }
+
+    /// The last chunk's `len`, before the chunks are handed to a batch.
+    fn seal(m: *Members) void {
+        if (m.chunks.len != 0) {
+            const last: *RetChunk = @ptrCast(@alignCast(m.chunks.at(m.chunks.len - 1).?));
+            last.len = m.fill;
+        }
+    }
+
+    fn at(m: *const Members, g: usize) *anyopaque {
+        return chunkItems(m.chunks.items[g / RET_CHUNK])[g % RET_CHUNK].?;
+    }
+
+    fn bytes(m: *const Members) usize {
+        return m.chunks.len * @sizeOf(RetChunk) + m.chunks.cap * @sizeOf(usize);
+    }
+};
+
+
+/// A batch chunk whose sets are all tested: its members still in it (each freed by its set) go to
+/// the mutator, packed to the front; a chunk left with few of them is copied into the open one.
+fn handChunk(c: *RetChunk) void {
+    const items: [*]?*anyopaque = @ptrCast(&c.items);
+    var k: usize = 0;
+    var j: usize = 0;
+    while (j < c.len) : (j += 1) {
+        if (items[j]) |p| {
+            c.items[k] = p;
+            k += 1;
+        }
+    }
+    if (k == 0) {
+        host.free(c);
+        return;
+    }
+    if (c_ret.tail) |t| {
+        if (RET_CHUNK - t.len >= k) {
+            @memcpy(t.items[t.len .. t.len + k], c.items[0..k]);
+            t.len += k;
+            c_ret.n += k;
+            host.free(c);
+            return;
+        }
+    }
+    c.len = k;
+    c.next = null;
+    if (c_ret.tail) |t| t.next = c else c_ret.head = c;
+    c_ret.tail = c;
+    c_ret.n += k;
+}
+
+inline fn chunkItems(c: ?*anyopaque) [*]?*anyopaque {
+    const chunk: *RetChunk = @ptrCast(@alignCast(c.?));
+    return @ptrCast(&chunk.items);
+}
+
+var cw_m = Members{};
 var cw_ends = obj.PtrStack{};
 var cw_first_id: u64 = 0;
 var cw_id: u64 = 0;
@@ -1262,8 +1403,8 @@ fn mgChild(t: ?*anyopaque) callconv(.c) void {
         // C `stack_push(&tw->marked, t)`, which the port had dropped: only the roots were settled
         // after a detection. An object that lost the edge MarkGray reached it through stayed gray
         // with its CRC, was not traced through again, and a garbage cycle behind it leaked.
+        // Also MarkGray's queue: `detect` traces `c_marked` in order.
         c_marked.push(p);
-        c_work.push(p);
         return;
     }
     obj.header(p).* = h;
@@ -1307,20 +1448,27 @@ fn scanOne(x: *anyopaque) void {
             tick();
         }
     } else {
+        // No traversal of its children: Scan goes over every object MarkGray marked anyway (`detect`).
         obj.setColor(x, obj.WHITE);
-        if (obj.vtab(x).trav) |trav| trav(x, scanChild);
     }
-}
-
-fn scanChild(t: ?*anyopaque) callconv(.c) void {
-    // Only what the detection holds (MARKED) may wait on the work stack: anything else can die and be freed by
-    // the mutator while it waits (and `scanOne` looks at gray objects only, which are all marked).
-    if (t) |p| if (isTraced(p) and (obj.header(p).* & (CAND_BIT | MARKED_BIT)) == MARKED_BIT) c_work.push(p);
 }
 
 fn cwChild(t: ?*anyopaque) callconv(.c) void {
     const p = t orelse return;
-    if (!isTraced(p) or has(p, CAND_BIT)) return;
+    if (!isTraced(p)) return;
+    if (has(p, CAND_BIT)) {
+        const id = crcOf(p);
+        if (id == cw_id & CRC_MAX) {
+            cw_internal += 1;
+        } else if (cw_credit_ok) {
+            const g = (id -% cw_first_id) & CRC_MAX;
+            if (g < cw_ends.len) {
+                while (cw_credit.len < cw_ends.len) cw_credit.push(null);
+                cw_credit.set(g, @ptrFromInt(@intFromPtr(cw_credit.at(g)) + 1));
+            }
+        }
+        return;
+    }
     if (obj.color(p) == obj.WHITE and obj.refCount(p) > 0 and !has(p, DEAD_BIT)) {
         if (has(p, STABLE_BIT)) {
             clrBit(p, STABLE_BIT);
@@ -1330,14 +1478,36 @@ fn cwChild(t: ?*anyopaque) callconv(.c) void {
         setCrc(p, cw_id & CRC_MAX);
         cw_m.push(p);
         c_work.push(p);
+        cw_internal += 1;
+        cw_sum += @intCast(obj.refCount(p));
     }
 }
+
+/// The Sigma test of the set `collectWhite` is building, counted on its way (it visits every edge
+/// of every member once): the members' reference counts, and the edges between members. A count or
+/// an edge that changes after it was counted changes by a logged operation on a member, which marks
+/// it DIRTY and fails the set in `validate`, so these equal the counts a separate pass over the
+/// finished set made (`closeSets` did, one more traversal of every member).
+var cw_sum: i64 = 0;
+var cw_internal: i64 = 0;
+/// Per set of the open batch, its count sum minus its internal references (bit-cast), for
+/// `closeSets`, which compares it with the set's credit.
+var cw_diff = obj.PtrStack{};
+/// Per older set of the open batch, the references into it from newer sets (see `Batch.credits`);
+/// empty until there is one. A detection makes its sets in order, each from what the earlier ones
+/// left white, so a set only ever reaches the ones made before it.
+var cw_credit = obj.PtrStack{};
+/// Whether a candidate's CRC field (its set id) can only name a set of the open batch or of one
+/// still waiting for validation, without two of them sharing an id once the ids wrap: otherwise no
+/// credits are counted, and the sets that need them fail as they did without credits.
+var cw_credit_ok: bool = false;
 
 fn collectWhite(s: *anyopaque) void {
     if (obj.color(s) != obj.WHITE or has(s, CAND_BIT | DEAD_BIT) or obj.refCount(s) == 0) return;
     if (cw_ends.len == 0) cw_first_id = next_set_id;
     cw_id = next_set_id;
     next_set_id += 1;
+    cw_credit_ok = cw_id - (if (cands) |b| b.first_id else cw_first_id) < CRC_MAX;
     if (has(s, STABLE_BIT)) {
         clrBit(s, STABLE_BIT);
         c_stable_n -= 1;
@@ -1346,76 +1516,113 @@ fn collectWhite(s: *anyopaque) void {
     setCrc(s, cw_id & CRC_MAX);
     cw_m.push(s);
     c_work.push(s);
+    cw_sum = @intCast(obj.refCount(s));
+    cw_internal = 0;
     while (c_work.len != 0) {
         const x = c_work.pop().?;
         // A member that died meanwhile is only flagged DEAD: its children keep their counts.
         if (obj.vtab(x).trav) |trav| trav(x, cwChild);
         tick();
     }
-    cw_ends.push(@ptrFromInt(cw_m.len));
+    cw_diff.push(@ptrFromInt(@as(usize, @bitCast(cw_sum - cw_internal))));
+    cw_ends.push(@ptrFromInt(cw_m.count()));
 }
 
 var v_sid: u64 = 0;
-var v_internal: i64 = 0;
 fn inSet(t: *anyopaque) bool {
     return has(t, CAND_BIT) and crcOf(t) == v_sid;
 }
-fn countChild(t: ?*anyopaque) callconv(.c) void {
-    const p = t orelse return;
-    if (isTraced(p) and inSet(p)) v_internal += 1;
+/// The batch being validated: its first set id and its credits (see `Batch.credits`).
+var v_first: u64 = 0;
+var v_credits: ?[*]usize = null;
+/// The set index, within the batch, of an older set of the batch that `t` (a member of some
+/// candidate set) belongs to; null for the current set (`v_sid`) and for anything else.
+fn olderSet(t: *anyopaque) ?usize {
+    if (!has(t, CAND_BIT)) return null;
+    const d = (crcOf(t) -% v_first) & CRC_MAX;
+    return if (d < ((v_sid -% v_first) & CRC_MAX)) @intCast(d) else null;
 }
 fn freeCycleChild(t: ?*anyopaque) callconv(.c) void {
-    if (t) |p| if (isTraced(p) and !inSet(p)) decApply(p);
+    const p = t orelse return;
+    if (!isTraced(p) or inSet(p)) return;
+    if (v_credits) |c| {
+        const g = olderSet(p) orelse {
+            decApply(p);
+            return;
+        };
+        // A reference the older set's Sigma test was credited for: it leaves with this set. Not a
+        // mutator operation, so the member is not touched (the Delta test still passes) and does not
+        // become a root.
+        const h = obj.header(p).*;
+        if (h & kx.CNT_MASK == 0) host.rt_panic("epoch GC: reference count underflow");
+        // Down to zero it is not DEAD (that fails the older set): it goes with its set, or is released
+        // as dead if that set fails after all.
+        obj.header(p).* = h - 1;
+        c[g] -= 1;
+        return;
+    }
+    decApply(p);
 }
 
+/// Sigma test of every set of the detection: a set whose count sum exceeds its internal references
+/// by more than the references credited to it from newer sets of the batch has an external
+/// reference, and is live. Credited references count as internal because `validate` frees a batch's
+/// sets newest first, the credited ones only once their sources went. Without credits, a large
+/// garbage structure that small garbage sets pointed into failed, and the next detection traced all
+/// of it again (half of the exit drain of a 10M-object graph).
 fn closeSets() void {
-    var start: usize = 0;
     var s: usize = 0;
+    var start: usize = 0;
     while (s < cw_ends.len) : (s += 1) {
-        const end = @intFromPtr(cw_ends.at(s));
-        var sum: i64 = 0;
-        v_sid = (cw_first_id + s) & CRC_MAX;
-        v_internal = 0;
-        var i = start;
-        while (i < end) : (i += 1) {
-            const x = cw_m.at(i).?;
-            sum += @intCast(obj.refCount(x));
-            if (obj.vtab(x).trav) |trav| trav(x, countChild);
-            // A log applied here changes a count or an edge of this set only by touching a member,
-            // and a touched member fails the set in `validate`.
-            tick();
-        }
-        if (sum != v_internal) touchKeep(cw_m.at(start).?);
-        start = end;
+        const diff: i64 = @bitCast(@intFromPtr(cw_diff.at(s)));
+        const credit: i64 = if (s < cw_credit.len) @intCast(@intFromPtr(cw_credit.at(s))) else 0;
+        if (diff != credit) touchKeep(cw_m.at(start));
+        start = @intFromPtr(cw_ends.at(s));
+    }
+    cw_diff.len = 0;
+    var credits: ?[*]usize = null;
+    if (cw_credit.len != 0) {
+        const c: [*]usize = @ptrCast(@alignCast(host.malloc(cw_ends.len * @sizeOf(usize))));
+        var j: usize = 0;
+        while (j < cw_ends.len) : (j += 1) c[j] = if (j < cw_credit.len) @intFromPtr(cw_credit.at(j)) else 0;
+        credits = c;
+        cw_credit.len = 0;
     }
     lock();
     const h = handed;
     unlock();
     if (cw_ends.len == 0) return;
-    const n = cw_m.len;
+    const n = cw_m.count();
     const k = cw_ends.len;
     c_found += @intCast(n);
     const b: *Batch = @ptrCast(@alignCast(host.malloc(@sizeOf(Batch))));
-    const mem: [*]?*anyopaque = @ptrCast(@alignCast(host.malloc(n * @sizeOf(?*anyopaque))));
     const ends: [*]usize = @ptrCast(@alignCast(host.malloc(k * @sizeOf(usize))));
     var i: usize = 0;
-    while (i < n) : (i += 1) mem[i] = cw_m.at(i);
-    i = 0;
     while (i < k) : (i += 1) ends[i] = @intFromPtr(cw_ends.at(i));
-    b.* = .{ .valid_after = h, .first_id = cw_first_id, .nsets = k, .ends = ends[0..k], .members = mem[0..n] };
+    // The batch takes the members' chunks.
+    cw_m.seal();
+    const chunks = cw_m.chunks.items[0..cw_m.chunks.len];
+    cw_m = .{};
+    b.* = .{ .valid_after = h, .first_id = cw_first_id, .nsets = k, .ends = ends[0..k], .chunks = chunks, .credits = credits };
     if (cands_tail) |t| t.next = b else cands = b;
     cands_tail = b;
-    cw_m.len = 0;
     cw_ends.len = 0;
 }
 
-fn validate(id: u64, members: []?*anyopaque) usize {
-    var ok = true;
+/// Tests set `id` (its members: `segs`, one per chunk it lies in) and frees it if it is garbage.
+/// The slot of a member it does not return is cleared; the others go back to the mutator with their
+/// chunk (`validateReady`).
+fn validate(id: u64, segs: []const []?*anyopaque, credit: usize) usize {
+    var ok = credit == 0;
     v_sid = id & CRC_MAX;
-    for (members) |m| {
-        if (obj.header(m.?).* & (DIRTY_BIT | DEAD_BIT) != 0) {
-            ok = false;
-            break;
+    if (ok) {
+        check: for (segs) |seg| {
+            for (seg) |m| {
+                if (obj.header(m.?).* & (DIRTY_BIT | DEAD_BIT) != 0) {
+                    ok = false;
+                    break :check;
+                }
+            }
         }
     }
     if (ok) {
@@ -1425,33 +1632,63 @@ fn validate(id: u64, members: []?*anyopaque) usize {
         // The set is garbage from here on, whatever the logs applied on the way say: only stale
         // hints and write-barrier entries can still name a member, and a hint that buffers one
         // makes it a zombie below.
-        for (members) |m| {
-            if (obj.vtab(m.?).trav) |trav| trav(m.?, freeCycleChild);
-            tm.* = kx.TRAV_RELEASE; // a cascade inside restored its own saved mode
-            tick();
+        var n: usize = 0;
+        for (segs) |seg| {
+            for (seg) |m| {
+                if (obj.vtab(m.?).trav) |trav| trav(m.?, freeCycleChild);
+                tm.* = kx.TRAV_RELEASE; // a cascade inside restored its own saved mode
+                tick();
+            }
+            n += seg.len;
         }
         tm.* = pm;
-        for (members) |mm| {
-            const x = mm.?;
+        for (segs) |seg| {
+            for (seg) |*slot| {
+                const x = slot.*.?;
+                clrBit(x, CAND_BIT);
+                obj.setColor(x, obj.BLACK);
+                setCrc(x, 0);
+                obj.header(x).* &= ~kx.CNT_MASK;
+                // Returned with its chunk.
+                if (has(x, kx.BUF_BIT)) {
+                    setBit(x, ZOMBIE_BIT);
+                    slot.* = null;
+                }
+                tick();
+            }
+        }
+        return n;
+    }
+    for (segs) |seg| {
+        for (seg) |*slot| {
+            const x = slot.*.?;
+            slot.* = null;
             clrBit(x, CAND_BIT);
             obj.setColor(x, obj.BLACK);
             setCrc(x, 0);
-            obj.header(x).* &= ~kx.CNT_MASK;
-            if (has(x, kx.BUF_BIT)) setBit(x, ZOMBIE_BIT) else retPush(x);
-            tick();
+            if (has(x, DEAD_BIT) or obj.refCount(x) == 0) {
+                if (has(x, kx.BUF_BIT)) releaseZombie(x) else releaseDead(x);
+            } else possibleRoot(x);
         }
-        return members.len;
-    }
-    for (members) |mm| {
-        const x = mm.?;
-        clrBit(x, CAND_BIT);
-        obj.setColor(x, obj.BLACK);
-        setCrc(x, 0);
-        if (has(x, DEAD_BIT)) {
-            if (has(x, kx.BUF_BIT)) releaseZombie(x) else releaseDead(x);
-        } else if (obj.refCount(x) > 0) possibleRoot(x);
     }
     return 0;
+}
+
+/// The segments of a set over several chunks, `start..end`, whose last chunk `hi` starts at `hb`.
+fn spanSegs(chunks: []?*anyopaque, start: usize, end: usize, hi: usize, hb: usize) [][]?*anyopaque {
+    var lo = hi;
+    var lb = hb;
+    while (start < lb) {
+        lo -= 1;
+        lb -= RET_CHUNK;
+    }
+    const n = hi - lo + 1;
+    const segs: [*][]?*anyopaque = @ptrCast(@alignCast(host.malloc(n * @sizeOf([]?*anyopaque))));
+    segs[0] = chunkItems(chunks[lo])[start - lb .. RET_CHUNK];
+    var k: usize = 1;
+    while (k < n - 1) : (k += 1) segs[k] = chunkItems(chunks[lo + k])[0..RET_CHUNK];
+    segs[n - 1] = chunkItems(chunks[hi])[0 .. end - hb];
+    return segs[0..n];
 }
 
 fn validateReady(upto: u64, force: bool) usize {
@@ -1460,13 +1697,40 @@ fn validateReady(upto: u64, force: bool) usize {
         if (!force and b.valid_after >= upto) break;
         cands = b.next;
         if (cands == null) cands_tail = null;
-        var start: usize = 0;
-        var i: usize = 0;
-        while (i < b.nsets) : (i += 1) {
-            freed += validate(b.first_id + i, b.members[start..b.ends[i]]);
-            start = b.ends[i];
+        // Newest set first, so a set's credited references are gone before it is tested. Ids issued
+        // since the batch was made could alias its ids in the CRC field once they wrap: the credits
+        // are then not used, and the sets that need them fail.
+        v_first = b.first_id;
+        v_credits = if (next_set_id - b.first_id <= CRC_MAX) b.credits else null;
+        // The chunks are walked down with the sets, without dividing (sets are mostly pairs): `hi`
+        // holds the set's last member and starts at member `hb`; `0..top` are not handed back yet.
+        var top: usize = b.chunks.len;
+        var hi: usize = top - 1;
+        var hb: usize = hi * RET_CHUNK;
+        var i: usize = b.nsets;
+        while (i != 0) {
+            i -= 1;
+            const start: usize = if (i == 0) 0 else b.ends[i - 1];
+            const end = b.ends[i];
+            const credit: usize = if (b.credits) |c| c[i] else 0;
+            while (end - 1 < hb) {
+                hi -= 1;
+                hb -= RET_CHUNK;
+            }
+            // One call site: `validate` stays inlined (called once per set, and sets are mostly pairs).
+            const one = [1][]?*anyopaque{chunkItems(b.chunks[hi])[start -| hb .. end - hb]};
+            const segs: []const []?*anyopaque = if (start >= hb) &one else spanSegs(b.chunks, start, end, hi, hb);
+            freed += validate(b.first_id + i, segs, credit);
+            if (start < hb) host.free(@ptrCast(@constCast(segs.ptr)));
+            // A chunk whose first member was in this set is done: the rest of it is newer sets.
+            while (top != 0 and (top - 1) * RET_CHUNK >= start) {
+                top -= 1;
+                handChunk(@ptrCast(@alignCast(b.chunks[top].?)));
+            }
         }
-        host.free(@ptrCast(b.members.ptr));
+        v_credits = null;
+        if (b.credits) |c| host.free(@ptrCast(c));
+        host.free(@ptrCast(b.chunks.ptr));
         host.free(@ptrCast(b.ends.ptr));
         host.free(@ptrCast(b));
     }
@@ -1516,7 +1780,7 @@ fn detectPrepare(major: bool) obj.PtrStack {
     return roots;
 }
 
-/// Capacity `c_marked` keeps between detections (64 KiB).
+/// Capacity `c_marked` and `c_work` keep between detections (64 KiB).
 const MARKED_KEEP = 8192;
 
 /// End of a detection for an object it marked (a root, or in `c_marked`): it lets go of it.
@@ -1546,26 +1810,43 @@ fn detect(major: bool) void {
     // One root at a time, and the roots are not copied to `c_marked` (they are settled from
     // `roots`): with every root on both stacks a detection held 24 bytes per root, 0.8 MiB for
     // the 21000 roots a program building its data leaves while one detection runs.
+    // MarkGray is breadth-first over `c_marked`, which holds every object it marked anyway: a
+    // separate work stack held them a second time (a list's 10M nodes pushed at once by the array
+    // holding them: 80 MiB more in an exit drain).
     var visits: i64 = 0;
+    var traced: usize = 0;
     var i: usize = 0;
     while (i < roots.len) : (i += 1) {
-        c_work.push(roots.at(i).?);
-        while (c_work.len != 0) {
-            const x = c_work.pop().?;
-            if (obj.refCount(x) == 0) continue;
-            visits += 1;
-            if (obj.vtab(x).trav) |trav| trav(x, mgChild);
-            tick();
+        var x = roots.at(i).?;
+        while (true) {
+            if (obj.refCount(x) != 0) {
+                visits += 1;
+                if (obj.vtab(x).trav) |trav| trav(x, mgChild);
+                tick();
+            }
+            if (traced == c_marked.len) break;
+            x = c_marked.at(traced).?;
+            traced += 1;
         }
     }
     c_traversed += visits;
+    // Scan, in MarkGray's order: every object it can color is a root or in `c_marked` (only MarkGray
+    // makes objects gray), so it goes down those two lists instead of from the roots depth first
+    // (C, Bacon & Rajan): a white object's children are not traversed, which on garbage was one more
+    // walk of every edge, with a cache miss per child. The outcome is the same: an object found
+    // externally referenced makes black everything it reaches (`sbChild`), white or not yet scanned,
+    // and the rest ends white. A marked object the depth-first walk no longer reached (the edge to it
+    // was dropped meanwhile) is now scanned as well; at worst it joins a candidate set, which
+    // `validate` rejects, as it rejects any set a change after MarkGray made wrong.
     i = 0;
     while (i < roots.len) : (i += 1) {
-        c_work.push(roots.at(i).?);
-        while (c_work.len != 0) {
-            scanOne(c_work.pop().?);
-            tick();
-        }
+        scanOne(roots.at(i).?);
+        tick();
+    }
+    i = 0;
+    while (i < c_marked.len) : (i += 1) {
+        scanOne(c_marked.at(i).?);
+        tick();
     }
     i = 0;
     while (i < roots.len) : (i += 1) collectWhite(roots.at(i).?);
@@ -1636,6 +1917,8 @@ fn publishReturns() void {
     if (c_ret.head == null) return;
     lock();
     ret_shared.splice(&c_ret);
+    // `rt_gc_collect` waiting for this full cycle frees them meanwhile.
+    if (full_req) broadcastDone();
     unlock();
 }
 
@@ -1944,6 +2227,7 @@ noinline fn boundary() void {
     // A boundary that spent its time waiting still frees for FREE_BUDGET_MIN_NS: otherwise all it
     // frees is one chunk, and the rest goes a few per allocation in `freePaced`.
     processReturns(@max(t0 + freeBudgetNs(), host.rt_nanos() + FREE_BUDGET_MIN_NS));
+    hotDrain();
     slabFlush();
     obj.statsAddPause(&gc_st, host.rt_nanos() - t0);
     mut.in_boundary = false;
@@ -1989,15 +2273,30 @@ pub export fn rt_gc_collect() void {
         const want = full_done + 1;
         full_req = true;
         signalWork();
-        while (full_done < want) waitDone();
+        // Frees what the cycle returns while it runs (`publishReturns` wakes this loop), instead of
+        // all of it after: an exit drain of 10M dying objects spent 0.1 s freeing them serially
+        // once the collector was done. What these frees log is applied by the next round.
+        var returned: usize = 0;
+        while (full_done < want) {
+            if (ret_shared.head == null) {
+                waitDone();
+                continue;
+            }
+            mut.ret_local.splice(&ret_shared);
+            unlock();
+            returned += mut.ret_local.n;
+            processReturns(NO_DEADLINE);
+            lock();
+        }
         mut.ret_local.splice(&ret_shared);
         m_applied = applied;
         unlock();
-        const returned = mut.ret_local.n;
+        returned += mut.ret_local.n;
         processReturns(NO_DEADLINE);
         if (!had and returned == 0 and !(mut.cur != null and (mut.cur.?.n != 0 or mut.cur.?.frees.len != 0))) break;
     }
     freeHeld(true); // the queue is empty and every handed log applied
+    hotDrain();
     obj.statsAddPause(&gc_st, host.rt_nanos() - t0);
     mut.in_boundary = false;
 }
@@ -2033,7 +2332,7 @@ pub export fn rt_gc_stats(out: *kx.Stats) void {
 
 fn epochDebug() void {
     const mib = 1.0 / 1048576.0;
-    _ = std.c.printf("epoch: mem MiB slabs=%.2f logs=%lld(%.2f) stacks(cap) roots=%.2f deferred=%.2f live_def=%.2f work=%.2f black=%.2f marked=%.2f ret-pending=%zu cw=%.2f dying=%.2f\n", @as(f64, @floatFromInt(dbg_slab_bytes)) * mib, @as(c_longlong, dbg_log_allocs), @as(f64, @floatFromInt(dbg_log_allocs * @sizeOf(Log))) * mib, capMib(&c_roots), @as(f64, @floatFromInt(c_deferred.bytes())) * mib, capMib(&c_live_def), capMib(&c_work), capMib(&c_black), capMib(&c_marked), c_ret.n + ret_shared.n + mut.ret_local.n, capMib(&cw_m) + capMib(&cw_ends), capMib(&c_dying));
+    _ = std.c.printf("epoch: mem MiB slabs=%.2f logs=%lld(%.2f) stacks(cap) roots=%.2f deferred=%.2f live_def=%.2f work=%.2f black=%.2f marked=%.2f ret-pending=%zu cw=%.2f dying=%.2f\n", @as(f64, @floatFromInt(dbg_slab_bytes)) * mib, @as(c_longlong, dbg_log_allocs), @as(f64, @floatFromInt(dbg_log_allocs * @sizeOf(Log))) * mib, capMib(&c_roots), @as(f64, @floatFromInt(c_deferred.bytes())) * mib, capMib(&c_live_def), capMib(&c_work), capMib(&c_black), capMib(&c_marked), c_ret.n + ret_shared.n + mut.ret_local.n, @as(f64, @floatFromInt(cw_m.bytes())) * mib + capMib(&cw_ends), capMib(&c_dying));
     _ = std.c.printf("epoch: threshold=%zu log_cap=%zu stable=%lld collections=%lld logs_handed=%llu alloc_cuts=%lld max_queued=%zu\n", c_threshold, log_cap.load(.monotonic), @as(c_longlong, c_stable_n), @as(c_longlong, gc_st.collections), @as(c_ulonglong, handed), @as(c_longlong, dbg_alloc_cuts), max_queued);
     _ = std.c.printf("epoch: majors=%lld live_def_flushes=%lld logs_polled=%lld traversed=%lld found=%lld defer_flush=%lld major_ratio=%lld\n", @as(c_longlong, dbg_majors), @as(c_longlong, dbg_flushes), @as(c_longlong, dbg_polled), @as(c_longlong, c_traversed), @as(c_longlong, c_found), @as(c_longlong, defer_flush), @as(c_longlong, major_ratio));
 }

@@ -169,7 +169,11 @@ static void *page_alloc(size_t bytes) {
 typedef struct Slab { struct Slab *next, *prev; void *free; char *base, *bump; uint32_t live; uint16_t cls; uint8_t in_partial, resident; } Slab;
 #define SLAB_DIR_TOP (1u << (PAGE_BITS_LOG - 16))
 static Slab **slab_dir[SLAB_DIR_TOP];
-static Slab *slab_cur[CLASSES + 1], *slab_partial[CLASSES + 1], *slab_pool;
+/* slab_partial is FIFO: a slab joins at the tail when its first cell is freed and refill takes the head.
+ * LIFO handed refill the slab that had just got its single free cell, so under random frees (an LRU
+ * cache, a map with eviction) almost every allocation refilled (gc-churn-epoch 10 ns/op); from the head,
+ * the slab has collected frees for a whole round of the list. */
+static Slab *slab_cur[CLASSES + 1], *slab_partial[CLASSES + 1], *slab_partial_tail[CLASSES + 1], *slab_pool;
 static PtrStack slab_pending;
 static int slab_release = -1;
 #define SLAB_RESIDENT_KEEP 16   /* empty slabs kept resident in the pool (no madvise / refault churn); KX_GC_SLAB_KEEP */
@@ -191,7 +195,7 @@ static Slab *slab_new(void) {
 }
 static void partial_unlink(Slab *s, size_t cls) {
     if (s->prev) s->prev->next = s->next; else slab_partial[cls] = s->next;
-    if (s->next) s->next->prev = s->prev;
+    if (s->next) s->next->prev = s->prev; else slab_partial_tail[cls] = s->prev;
     s->next = s->prev = NULL; s->in_partial = 0;
 }
 static __attribute__((noinline)) void *slab_refill(size_t cls) {
@@ -228,8 +232,28 @@ static inline void slab_free(void *p, size_t cls) {
         if (s->in_partial) partial_unlink(s, cls);
         stack_push(&slab_pending, s);
     } else if (!s->in_partial) {
-        s->in_partial = 1; s->prev = NULL; s->next = slab_partial[cls];
-        if (s->next) s->next->prev = s; slab_partial[cls] = s;
+        s->in_partial = 1; s->next = NULL; s->prev = slab_partial_tail[cls];
+        if (s->prev) s->prev->next = s; else slab_partial[cls] = s;
+        slab_partial_tail[cls] = s;
+    }
+}
+/* Freed cells the mutator keeps per size class, newest first, up to HOT_CLASS_BYTES; their slabs still
+ * count them as live. Allocation takes the newest: a cell freed moments ago is in L1, while a slab's free
+ * list hands out cells freed long ago all over the heap, one dependent cache miss per allocation (Zig
+ * gc-churn-epoch: 8.6 ns/op against 1.9 for the region pools). Every boundary gives them back to their
+ * slabs (hot_drain), so an emptied slab is still released. */
+#define HOT_CLASS_BYTES 4096u   /* about a hundred 40-byte cells per class */
+static void *hot[CLASSES + 1];
+static size_t hot_bytes[CLASSES + 1];
+static inline void hot_free(void *p, size_t cls) {
+    if (hot_bytes[cls] + (cls << 3) > HOT_CLASS_BYTES) { slab_free(p, cls); return; }
+    *(void **)p = hot[cls]; hot[cls] = p; hot_bytes[cls] += cls << 3;
+    POISON((char *)p + 8, (cls << 3) - 8);
+}
+static void hot_drain(void) {
+    for (size_t cls = 0; cls <= CLASSES; cls++) {
+        while (hot[cls]) { void *p = hot[cls]; hot[cls] = *(void **)p; slab_free(p, cls); }
+        hot_bytes[cls] = 0;
     }
 }
 static int slab_cmp(const void *a, const void *b) { uintptr_t x = (uintptr_t)(*(Slab *const *)a)->base, y = (uintptr_t)(*(Slab *const *)b)->base; return x < y ? -1 : x > y; }
@@ -275,8 +299,12 @@ static int64_t boundary_keep = -1;
 #define BOUNDARY_KEEP_DEFAULT 0   /* was 16384: a standing backlog of 16K dead objects freed by allocations cost
                                    * cycles 1.6-1.9x (183 -> 270-340 ms); the boundary budget already bounds the pause */
 static void free_returned(void *p);
+#define ALLOC_CUT 1024                  /* traced allocations per log before it ends early, see alloc_cut */
+static size_t alloc_left = ALLOC_CUT;   /* mutator: traced allocations the current log may still make */
+static void alloc_cut(void);
 void *rt_alloc_trace(int64_t size) {
     atomic_store_explicit(&t_allocs, atomic_load_explicit(&t_allocs, memory_order_relaxed) + 1, memory_order_relaxed);
+    if (__builtin_expect(--alloc_left == 0, 0)) alloc_cut();
     /* Allocation-paced freeing: every traced allocation frees some returned dead objects, so reclamation
      * keeps pace with allocation without a pause. The rate grows with the backlog (2 per allocation, up to
      * 16 when more than 64K objects wait), so the backlog drains while the program allocates. */
@@ -298,7 +326,10 @@ void *rt_alloc_trace(int64_t size) {
         return page_alloc(bytes);
     }
     if (__builtin_expect(slab_release < 0, 0)) { const char *e = getenv("KX_GC_SLAB_RELEASE"); slab_release = !(e && *e == '0'); }
-    if (slab_release) return slab_alloc(cls);
+    if (slab_release) {
+        if ((p = hot[cls])) { UNPOISON(p, cls << 3); hot[cls] = *(void **)p; hot_bytes[cls] -= cls << 3; return p; }
+        return slab_alloc(cls);
+    }
     p = free_list[cls];
     if (p) { UNPOISON(p, cls << 3); free_list[cls] = *(void **)p; return p; }
     if (bump + (cls << 3) > bump_end) { bump = page_alloc(PAGE); bump_end = bump + PAGE; }
@@ -341,7 +372,7 @@ void rt_free_trace(void *p, int64_t size) {
         big_release(p, bytes);
         return;
     }
-    if (slab_release > 0) { slab_free(p, cls); return; }
+    if (slab_release > 0) { hot_free(p, cls); return; }
     *(void **)p = free_list[cls]; free_list[cls] = p;
     POISON((char *)p + 8, (cls << 3) - 8);
 }
@@ -404,6 +435,8 @@ enum { OP_INC = 0, OP_DEC = 1, OP_MOD = 2, OP_ROOT = 3 };   /* OP_ROOT: rt_gc_ro
 /* frees: runtime memory the mutator released while the collector could still read it (rt_gc_free_later) */
 typedef struct Log { struct Log *next; size_t n; uint64_t seq; PtrStack frees; uintptr_t a[LOG_CAP]; } Log;
 static Log *cur;                                   /* mutator */
+static size_t log_lim;                             /* mutator: entry limit of cur (log_cap when started, lowered by alloc_cut) */
+static int64_t dbg_alloc_cuts;
 static Log *q_head, *q_tail, *log_pool;            /* guarded by mu */
 static size_t q_len;
 static uint64_t handed, applied;                   /* guarded by mu */
@@ -445,6 +478,7 @@ static void *collector_main(void *);
 static Log *log_new(void) {
     Log *l = log_pool;
     if (l) { log_pool = l->next; pool_len--; } else { dbg_log_allocs++; l = malloc(sizeof *l); if (!l) rt_panic("OutOfMemoryError"); l->frees = (PtrStack){0}; }
+    log_lim = atomic_load_explicit(&log_cap, memory_order_relaxed); alloc_left = ALLOC_CUT;
     l->n = 0; l->next = NULL; return l;
 }
 /* Hands the current log to the collector; takes the dead objects it returned. Caller holds no lock. */
@@ -556,6 +590,7 @@ __attribute__((noinline)) static void boundary(void) {
     if (free_budget_ns < 0) { const char *e = getenv("KX_GC_FREE_BUDGET_US"); free_budget_ns = e && *e ? atoll(e) * 1000 : (q_target_ns / 2 > FREE_BUDGET_MIN_NS ? q_target_ns / 2 : FREE_BUDGET_MIN_NS); }
     if (boundary_keep < 0) { const char *e = getenv("KX_GC_BOUNDARY_KEEP"); boundary_keep = e && *e ? atoll(e) : BOUNDARY_KEEP_DEFAULT; if (boundary_keep < 0) boundary_keep = 0; }
     process_returns(free_budget_ns, t0, (size_t)boundary_keep);
+    hot_drain();
     slab_flush();
     if (rt_nanos() - t0 > dbg_bmax) dbg_bmax = rt_nanos() - t0;
     note_pause(t0);
@@ -583,7 +618,16 @@ static __attribute__((noinline)) void log_first(void) {
 static inline __attribute__((always_inline)) void log_op(uintptr_t e) {
     if (__builtin_expect(cur == NULL, 0)) log_first();
     cur->a[cur->n++] = e;
-    if (__builtin_expect(cur->n >= atomic_load_explicit(&log_cap, memory_order_relaxed), 0)) boundary();
+    if (__builtin_expect(cur->n >= log_lim, 0)) boundary();
+}
+/* Garbage of a log comes back only after the collector applied it, and up to max_queued + 3 logs are in
+ * flight (filling, queued, applying, returned), so allocation-heavy logs held ~2 MiB of dead cells (ops
+ * alloc_drop: 8.6 MiB peak vs 6.6 for the Zig port, which cuts). A log that made ALLOC_CUT traced
+ * allocations ends at its next entry; logs that allocate little keep the full log_cap (shorter logs cost
+ * rc_pair / lru_move more boundaries for no memory gain). Same rule as src/epoch.zig allocCut. */
+static __attribute__((noinline)) void alloc_cut(void) {
+    alloc_left = ALLOC_CUT;
+    if (cur && cur->n + 1 < log_lim) { log_lim = cur->n + 1; dbg_alloc_cuts++; }
 }
 __attribute__((always_inline)) void rt_gc_log_inc(void *p) { if (p) log_op((uintptr_t)p | OP_INC); }
 __attribute__((always_inline)) void rt_gc_log_dec(void *p) { if (p) log_op((uintptr_t)p | OP_DEC); }
@@ -798,7 +842,7 @@ static int c_major;                 /* current detection ignores the stable bit 
 static _Atomic int c_hit_stable;    /* current minor detection stopped at a stable object */
 static _Atomic int64_t c_stable_delta;
 static int n_threads = 1;
-typedef struct { PtrStack work, black, marked; int64_t traversed; } Worker;   /* marked: see settle */
+typedef struct { PtrStack work, black, marked; size_t scan_cur; int64_t traversed; } Worker;   /* marked: see settle; scan_cur: see phase_loop */
 static Worker workers[MAX_THREADS];
 static __thread Worker *tw;
 static pthread_mutex_t pmu = KX_MU_INIT;
@@ -855,13 +899,29 @@ static void scan_one(void *x) {
                 while (tw->black.len) { void *y = stack_pop(&tw->black); vtab(y)->trav(y, sb_child); }
                 return;
             }
-        } else if (hcas(x, &h, with_color(h, WHITE))) { vtab(x)->trav(x, scan_child); return; }
+        } else if (hcas(x, &h, with_color(h, WHITE))) {
+            /* outside an incremental major, Scan also goes down every worker's marked list (phase_loop), which
+             * holds every object MarkGray made gray: a white object's children need no traversal of their own */
+            if (c_im) vtab(x)->trav(x, scan_child);
+            return;
+        }
     }
 }
-/* Runs the current phase on this worker until all workers are out of work. */
+/* Runs the current phase on this worker until all workers are out of work.
+ * Scan, outside an incremental major, also scans the objects this worker's MarkGray marked (w->marked), in
+ * marking order, SCAN_REFILL at a time once its work stack is empty: every object MarkGray made gray is a
+ * root or on a marked list, so a white object's children need not be traversed (scan_one), which on garbage
+ * was one more walk of every edge with a cache miss per child. Same outcome as Bacon & Rajan's depth-first
+ * Scan: an object found externally referenced still blackens everything it reaches (sb_child), white or not
+ * yet scanned. A marked object the depth-first walk would no longer reach (its edge was dropped after
+ * MarkGray) is scanned too; at worst it joins a candidate set, which validation rejects like any set a
+ * change after MarkGray made wrong. The refill exceeds 2 * SHARE_CHUNK, so idle workers can still share it. */
+#define SCAN_REFILL (4 * SHARE_CHUNK)
 static void phase_loop(Worker *w) {
     tw = w;
     for (;;) {
+        if (!w->work.len && p_phase == PHASE_SCAN && !c_im)
+            for (int i = 0; i < SCAN_REFILL && w->scan_cur < w->marked.len; i++) stack_push(&w->work, w->marked.items[w->scan_cur++]);
         while (w->work.len) {
             void *x = stack_pop(&w->work);
             if (p_phase == PHASE_MARK) { VISIT(); vtab(x)->trav(x, mg_child); } else scan_one(x);
@@ -874,6 +934,7 @@ static void phase_loop(Worker *w) {
                 pthread_mutex_unlock(&pmu);
             }
         }
+        if (p_phase == PHASE_SCAN && !c_im && w->scan_cur < w->marked.len) continue;
         if (p_active == 1) return;
         pthread_mutex_lock(&pmu);
         for (;;) {
@@ -925,6 +986,7 @@ static void run_phase(int phase, void **items, size_t n, int active) {
     for (int w = 0; w < active; w++)
         for (size_t i = n * (size_t)w / (size_t)active; i < n * (size_t)(w + 1) / (size_t)active; i++) stack_push(&workers[w].work, items[i]);
     p_phase = phase;
+    for (int w = 0; w < n_threads; w++) workers[w].scan_cur = 0;
     if (active > 1) {
         pthread_mutex_lock(&pmu);
         p_active = active; __atomic_store_n(&p_idle, 0, __ATOMIC_RELAXED); p_finished = 0; p_done = 0; p_gen++;
@@ -1360,7 +1422,15 @@ static size_t validate_ready(uint64_t upto, int force) {
 // once. Otherwise it waits as before. Queued logs are immutable once handed off; scanning them is bounded
 // by EARLY_SCAN_MAX entries (KX_GC_EARLY_SCAN; 0 disables).
 #define EARLY_SCAN_MAX (32 * LOG_CAP)
-static int64_t early_scan_max = -1, dbg_early_ok, dbg_early_hit, dbg_early_skip;
+/* ...and to EARLY_SCAN_PER_MEMBER queued entries per batch member (KX_GC_EARLY_SCAN_PER_MEMBER; 0: no such
+ * bound): scanning the queue then costs no more than the member set the scan is checked against (a
+ * member and its traced children, about 3 inserts per member). Scanning the whole queue for every small
+ * batch was most of the collector's time when every batch went early (kt live_heap_churn: ~600 members
+ * against ~16000 queued entries, 6400 times; validate 129 ms, 26 without the scans), and the collector
+ * is what the mutator waits for: 0.31 -> 0.20 s (big_live_churn 0.43 -> 0.31, cyclic_garbage
+ * 0.15 -> 0.13; 4 per member left cyclic_garbage at 0.15, 1 was no better than 2). */
+#define EARLY_SCAN_PER_MEMBER 2
+static int64_t early_scan_max = -1, early_scan_per_member = -1, dbg_early_ok, dbg_early_hit, dbg_early_skip;
 /* Open-addressing pointer set; `used` lists the occupied slots so clearing costs O(n), not O(capacity) */
 typedef struct { void **k; size_t cap, n; PtrStack used; } PSet;
 static PSet es;
@@ -1385,6 +1455,7 @@ static void es_child(void *t) { if (t && is_traced(t)) ps_add(&es, t); }
 #define ES_MAX_LOGS 64
 static size_t try_early(uint64_t applied_seq) {
     if (early_scan_max < 0) { const char *e = getenv("KX_GC_EARLY_SCAN"); early_scan_max = e && *e ? atoll(e) : EARLY_SCAN_MAX; }
+    if (early_scan_per_member < 0) { const char *e = getenv("KX_GC_EARLY_SCAN_PER_MEMBER"); early_scan_per_member = e && *e ? atoll(e) : EARLY_SCAN_PER_MEMBER; }
     if (!early_scan_max) return 0;
     Log *pend[ES_MAX_LOGS]; size_t np = 0, entries = 0; uint64_t h;
     pthread_mutex_lock(&mu);
@@ -1399,8 +1470,8 @@ static size_t try_early(uint64_t applied_seq) {
         Batch *b = *pp;
         if (b->tried || h <= b->valid_after) { pp = &b->next; continue; }
         b->tried = 1;
-        if (!complete || (int64_t)entries > early_scan_max) { dbg_early_skip++; pp = &b->next; continue; }
         size_t n = b->nsets ? b->ends[b->nsets - 1] : 0;
+        if (!complete || (int64_t)entries > early_scan_max || (early_scan_per_member > 0 && entries > (size_t)early_scan_per_member * n)) { dbg_early_skip++; pp = &b->next; continue; }
         ps_clear(&es);
         for (size_t i = 0; i < n; i++) { ps_add(&es, b->members[i]); vtab(b->members[i])->trav(b->members[i], es_child); }
         int hit = 0;
@@ -1556,7 +1627,7 @@ static void epoch_debug(void) {
     if (e && *e) fprintf(stderr, "epoch: roots=%lld minor-visits=%lld major-visits=%lld members=%lld\n", (long long)dbg_roots_k, (long long)dbg_minor_visits, (long long)dbg_major_visits, (long long)dbg_members);
     if (e && *e) fprintf(stderr, "epoch: prom=%lld dem-touch=%lld held=%lld held-max=%lld major-steps=%lld side-minors=%lld side-visits=%lld early ok=%lld hit=%lld skip=%lld qmax=%zu q=%zu\n", (long long)dbg_prom, (long long)dbg_dem_touch, (long long)dbg_held, (long long)dbg_held_max, (long long)im_steps, (long long)dbg_side_minors, (long long)dbg_side_visits, (long long)dbg_early_ok, (long long)dbg_early_hit, (long long)dbg_early_skip, dbg_q_max, max_queued);
     if (e && *e) fprintf(stderr, "epoch: backpressure total=%.3fms max=%.3fms boundary max=%.3fms last collect=%.3fms\n", dbg_bp_ns/1e6, dbg_bp_max/1e6, dbg_bmax/1e6, dbg_exit_ns/1e6);
-    if (e && *e) fprintf(stderr, "epoch: freed paced=%lld boundary=%lld keep=%lld madvised=%lld stack-released=%lld\n", (long long)dbg_paced, (long long)dbg_bfreed, (long long)boundary_keep, (long long)dbg_madvised, (long long)dbg_stack_released);
+    if (e && *e) fprintf(stderr, "epoch: freed paced=%lld boundary=%lld keep=%lld madvised=%lld stack-released=%lld alloc-cuts=%lld\n", (long long)dbg_paced, (long long)dbg_bfreed, (long long)boundary_keep, (long long)dbg_madvised, (long long)dbg_stack_released, (long long)dbg_alloc_cuts);
     if (e && *e) fprintf(stderr, "epoch: slabs release=%d released=%lld (%.1f MiB) madvise-calls=%lld reused=%lld pool-resident=%lld\n", slab_release, (long long)dbg_slab_released, dbg_slab_released * (double)PAGE / 1048576.0, (long long)dbg_slab_madv_calls, (long long)dbg_slab_reused, (long long)slab_pool_resident);
     if (e && *e) fprintf(stderr, "epoch: exit live-traced=%lld ret-pending=%zu roots=%zu deferred=%zu cands=%d\n", (long long)(atomic_load(&t_allocs) - atomic_load(&t_frees)), ret_local.len - ret_pos, c_roots.len, c_deferred.len, cands != NULL);
     if (e && *e) {
@@ -1601,6 +1672,7 @@ void rt_gc_collect(void) {
         if (!had_ops && !returned && !(cur && (cur->n || cur->frees.len))) break;
     }
     free_held(1);   /* the queue is empty and every handed log applied */
+    hot_drain();
     dbg_exit_ns = rt_nanos() - t0;
     note_pause(t0);
     in_boundary = 0;

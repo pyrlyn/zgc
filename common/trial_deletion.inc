@@ -20,9 +20,43 @@
 #error "define CC_CLAIM_SKIPS_BUFFERED (0 or 1) before including trial_deletion.inc"
 #endif
 
+// Generations (CC_GENERATIONS 1, perceus and incremental): an object ScanBlack restored is old (OLD_BIT). A minor
+// collection (cc_minor) stops at objects that were old when it started: MarkGray decrements the edge
+// to one but does not go into it, ScanBlack restores that edge without going into it either. An old
+// object then counts as referenced from outside, which only keeps more objects, so a minor collection
+// frees nothing live; what it cannot see is garbage that goes through an old object, which the
+// caller leaves to a major collection (cc_minor 0: the classic passes, over every root). The edges
+// from minor garbage to old objects stay decremented, as in a major collection, but nothing has
+// looked at those objects: they go on cc_lost, and release_lost frees the ones at zero and buffers
+// the others as possible roots.
+#ifndef CC_GENERATIONS
+#define CC_GENERATIONS 0
+#endif
+#define OLD_BIT (1ULL << 35)   /* restored by a collection (header bits 35-63 belong to the collector) */
+#define LOST_BIT (1ULL << 36)  /* on cc_lost */
+static int cc_minor;           /* the running collection stops at old objects */
+static int cc_hit_old;         /* ... and has reached one */
+static PtrStack cc_lost;       /* old objects minor garbage referenced */
+static inline int is_old(void *obj) { return (*header(obj) & OLD_BIT) != 0; }
+static inline int skips_old(void *obj) { return CC_GENERATIONS && cc_minor && is_old(obj); }
+static inline void promote(void *obj) { if (CC_GENERATIONS) *header(obj) |= OLD_BIT; }
+
+#include "page_set.inc"
+
+/* The pass entry points below are called once per root from the root loops and again from the deferred-set
+ * walks; with two callers LLVM left them out of line, and the call per root made every C incremental step
+ * slower (kt cyclic_garbage: +30% pause time), so they are always inlined. */
+#define CC_PASS static inline __attribute__((always_inline))
+
 static PtrStack cc_work;      /* MarkGray / Scan / CollectWhite work list */
 static PtrStack cc_blacken;   /* ScanBlack work list (separate: scan_black runs inside scan) */
-static PtrStack cc_garbage;   /* garbage found by CollectWhite, freed by the caller */
+/* Garbage found by CollectWhite, freed by the caller: the first CC_GARBAGE_STACK_MAX objects in cc_garbage,
+ * the rest in cc_garbage_set (page_set.inc, about 1/64 of their memory). A stack is the faster of the two;
+ * an unbounded one grew by doubling to 8 bytes per object on a big dying structure (the exit collection of
+ * kt big_live_churn: a 16 MiB list, the old and the new block resident while realloc copied). */
+#define CC_GARBAGE_STACK_MAX ((512u << 10) / sizeof(void *))
+static PtrStack cc_garbage;
+static PageSet cc_garbage_set = PAGE_SET_INIT;
 static PtrStack cc_acyclic;   /* acyclic children of garbage, released after CollectRoots */
 static size_t cc_traced;      /* objects visited by mark_gray in the current collection */
 
@@ -34,9 +68,12 @@ static void mark_gray_claim(void *obj) {
 }
 /* MarkGray child visitor: trial-delete every internal reference, even to a queued child. */
 static void mark_gray_child(void *child) {
-    if (child && is_cyclic(child)) { (*header(child))--; mark_gray_claim(child); }
+    if (!child || !is_cyclic(child)) return;
+    (*header(child))--;
+    if (skips_old(child)) { cc_hit_old = 1; return; }
+    mark_gray_claim(child);
 }
-static void mark_gray(void *root) {
+CC_PASS void mark_gray(void *root) {
     size_t traced = 0;
     mark_gray_claim(root);
     while (cc_work.len) {
@@ -52,10 +89,11 @@ static void mark_gray(void *root) {
 static void scan_black_child(void *child) {
     if (!child || !is_cyclic(child)) return;
     (*header(child))++;
-    if (color(child) != BLACK) { set_color(child, BLACK); stack_push(&cc_blacken, child); }
+    if (color(child) != BLACK && !skips_old(child)) { set_color(child, BLACK); promote(child); stack_push(&cc_blacken, child); }
 }
 static void scan_black(void *obj) {
     set_color(obj, BLACK);
+    promote(obj);
     stack_push(&cc_blacken, obj);
     while (cc_blacken.len) { void *x = stack_pop(&cc_blacken); vtab(x)->trav(x, scan_black_child); }
 }
@@ -68,7 +106,7 @@ static void scan_claim(void *obj) {
     stack_push(&cc_work, obj);
 }
 static void scan_child(void *child) { if (child && is_cyclic(child)) scan_claim(child); }
-static void scan(void *root) {
+CC_PASS void scan(void *root) {
     scan_claim(root);
     while (cc_work.len) {
         void *obj = stack_pop(&cc_work);
@@ -91,10 +129,19 @@ static int collect_white_claim(void *obj) {
 }
 static void collect_white_child(void *child) {
     if (!child) return;
-    if (is_cyclic(child)) collect_white_claim(child);
-    else stack_push(&cc_acyclic, child);
+    if (!is_cyclic(child)) stack_push(&cc_acyclic, child);
+    else if (!collect_white_claim(child) && skips_old(child) && !(*header(child) & LOST_BIT)) {
+        *header(child) |= LOST_BIT;
+        stack_push(&cc_lost, child);
+    }
 }
-static void collect_white(void *root) {
+/* Out of line: the set is the rare case, and ps_add inlined into collect_white's loop costs every collection. */
+__attribute__((noinline)) static void spill_garbage(void *obj) { ps_add(&cc_garbage_set, obj); }
+static inline void push_garbage(void *obj) {
+    if (cc_garbage.len == cc_garbage.cap && cc_garbage.cap >= CC_GARBAGE_STACK_MAX) spill_garbage(obj);
+    else stack_push(&cc_garbage, obj);
+}
+CC_PASS void collect_white(void *root) {
     if (!collect_white_claim(root)) return;
     /* A list or map traversed here gives its elements up to the collector (runtime.c rt_list_trav), so the
      * garbage object's relo frees only its memory. */
@@ -102,7 +149,7 @@ static void collect_white(void *root) {
     while (cc_work.len) {
         void *obj = stack_pop(&cc_work);
         vtab(obj)->trav(obj, collect_white_child);
-        stack_push(&cc_garbage, obj); /* freed after all roots are processed: other garbage may still point here */
+        push_garbage(obj); /* freed after all roots are processed: other garbage may still point here */
     }
     rt_trav_mode = RT_TRAV_SCAN;
 }
@@ -110,16 +157,51 @@ static void collect_white(void *root) {
 static void release_acyclic_children(void) {
     while (cc_acyclic.len) { void *child = stack_pop(&cc_acyclic); vtab(child)->rel(child); }
 }
+#if CC_GENERATIONS
+/* After the garbage of a minor collection is freed: an object of cc_lost at zero is released through
+ * the normal RC path (it is old, so nothing of this collection points to it any more), any other one is
+ * a possible root. The live ones are buffered first: a release may reach them, and a buffered object is
+ * not freed under this list. One at zero is reachable from none of them. */
+static void release_lost(void) {
+    size_t dead = 0;
+    for (size_t i = 0; i < cc_lost.len; i++) {
+        void *obj = cc_lost.items[i];
+        *header(obj) &= ~LOST_BIT;
+        if (ref_count(obj) == 0) cc_lost.items[dead++] = obj;
+        else rt_cc_possible_root(obj);
+    }
+    for (size_t i = 0; i < dead; i++) { void *obj = cc_lost.items[i]; (*header(obj))++; vtab(obj)->rel(obj); }
+    cc_lost.len = 0;
+}
+#endif
 
 /* Adaptive trigger. CC_THRESHOLD buffered roots start a collection. A collection whose trial deletion
  * traced far more objects than it reclaimed (the roots were live, e.g. relinked list nodes in a cache)
  * doubles the threshold, up to CC_MAX_THRESHOLD, so live structures are not re-traced every 10k
- * decrements; a productive collection resets it. "Unproductive" = reclaimed < traced / CC_PRODUCTIVE_RATIO. */
+ * decrements. "Unproductive" = reclaimed < traced / CC_PRODUCTIVE_RATIO. A collection that reclaimed at
+ * least traced / CC_SHRINK_RATIO halves the threshold; in between it stays. A reset to CC_THRESHOLD after
+ * any productive collection re-traced a live structure behind the roots at 10k, 20k, 40k, ... roots until
+ * the threshold was back (kt live_heap_churn: 0.53 s, 0.27 s halving).
+ * Below CC_THRESHOLD: the threshold starts at CC_MIN_THRESHOLD and may halve down to it only after a
+ * "pure" collection, one where at most 1 / CC_PURE_RATIO of what it traced was live; any other outcome
+ * puts it back to CC_THRESHOLD at least. Every buffered root of short-lived cyclic garbage holds its
+ * garbage until the collection, and the collection's garbage list holds one entry per object, so the
+ * threshold bounds that memory (kt cyclic_garbage, 4 objects per root: 4.4 -> 2.8 MiB peak). Collections
+ * that trace live data keep the CC_THRESHOLD floor (a 2500 floor for them: live_heap_churn +20% time). */
 #define CC_THRESHOLD 10000
+#define CC_MIN_THRESHOLD (CC_THRESHOLD / 4)
 #define CC_MAX_THRESHOLD (1u << 18)
 #define CC_PRODUCTIVE_RATIO 4
-static size_t cc_threshold = CC_THRESHOLD;
+#define CC_SHRINK_RATIO 2
+#define CC_PURE_RATIO 8
+static size_t cc_threshold = CC_MIN_THRESHOLD;
 static void adapt_threshold(size_t reclaimed) {
+    /* Mostly garbage: at most 1/CC_PURE_RATIO of what was traced stayed live. Not written as
+     * `live = traced > reclaimed ? traced - reclaimed : 0`: clang folds that into @llvm.usub.sat,
+     * which ZKotlin's JVM backend (--target jvm translates this collector) cannot translate. */
+    int pure = reclaimed >= cc_traced || (cc_traced - reclaimed) * CC_PURE_RATIO <= cc_traced;
+    size_t floor = pure ? CC_MIN_THRESHOLD : CC_THRESHOLD;
     if (reclaimed * CC_PRODUCTIVE_RATIO < cc_traced) { if (cc_threshold < CC_MAX_THRESHOLD) cc_threshold *= 2; }
-    else cc_threshold = CC_THRESHOLD;
+    else if (reclaimed * CC_SHRINK_RATIO >= cc_traced) cc_threshold /= 2;
+    if (cc_threshold < floor) cc_threshold = floor;
 }

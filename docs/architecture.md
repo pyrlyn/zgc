@@ -33,7 +33,7 @@ Header word:
 | 0-31 | reference count (`KX_CNT_MASK`) | generated code (and the collector during trial deletion) |
 | 32-33 | color (`KX_COLOR_SHIFT`): BLACK 0, GRAY 1, WHITE 2, PURPLE 3 | collector; generated code sets PURPLE / BLACK |
 | 34 | buffered (`KX_BUF_BIT`): the object is in the root buffer | implementation only |
-| 35-63 | unused, must stay 0 | - |
+| 35-63 | owned by the collector; generated code keeps them (perceus: 35 old, 36 lost; epoch and the Zig incremental use their own) | implementation only |
 
 Color and buffered bits are meaningful only for *traced* objects (possibly cyclic classes).
 
@@ -131,7 +131,63 @@ Ownership rules:
   after Scan finishes. Pending traversal entries are bounded by visited objects, rather than edges.
 
 Adaptive threshold: if a collection reclaimed less than 1/4 of what it traced (the roots were live, e.g.
-relinked LRU nodes), the threshold doubles, up to 2^18; a productive collection resets it to 10 000.
+relinked LRU nodes), the threshold doubles, up to 2^18; one that reclaimed at least half of what it traced
+halves it, down to 10 000, and one in between leaves it. (A reset to 10 000 after any productive collection
+re-traced a live structure behind the roots at 10k, 20k, 40k, ... roots: kt `live_heap_churn` ran 2x slower.)
+In `perceus` and `incremental` (C and Zig) the threshold starts at 2 500 (`CC_MIN_THRESHOLD`) and only a *pure*
+collection, one where at most 1/8 (`CC_PURE_RATIO`) of what it traced was live, may halve it below
+10 000; any other outcome puts it back to 10 000 at least. A root of short-lived cyclic garbage holds its
+garbage until the collection, and CollectWhite lists every garbage object, so on pure garbage the
+threshold bounds that memory (kt `cyclic_garbage`, 4 objects per root: C perceus 4.4 → 2.8 MiB, incremental
+3.7 → 2.6 MiB, Zig perceus 4.9 → 2.9 MiB, incremental 4.0 → 2.6 MiB; `live_heap_churn` C incremental
+33.5 → 24.8 MiB). Collections that trace live data keep the
+10 000 floor: a 2 500 floor for them cost `live_heap_churn` 20% time. More minor collections promote more
+young objects that are live at that moment (C perceus `live_heap_churn` +6% peak RSS).
+In `perceus` and C `incremental` the threshold paces minor collections only (below).
+
+Generations (`perceus`, C and Zig, and C `incremental`, section 6; `CC_GENERATIONS` in `trial_deletion.inc`). An
+object `scan_black` restored is *old* (header bit 35). A **minor** collection takes the roots buffered since
+the last one and stops at objects that were old when it started: MarkGray decrements the edge to an old
+object but does not go into it, ScanBlack restores that edge without going into it. An old object thus
+counts as referenced from outside, which can only keep more objects alive, never free a live one. What a
+minor collection cannot see is garbage that goes through an old object, so its old roots, and its live
+roots when it reached an old object, stay buffered in a deferred set for the next **major** collection,
+which takes them with the new roots and runs the classic passes everywhere. Edges from minor garbage to old
+objects stay decremented, as in a major collection; those objects (header bit 36 while listed) are then
+released through the RC path if their count is zero, else buffered as possible roots. A major collection
+is due when
+- as many roots are deferred as 1/4 (`CC_MAJOR_TRACED_RATIO`) of what the last major collection traced
+  (10 000 at least), times a multiplier that an unproductive major collection (it reclaimed less than 1/4
+  of what it traced) doubles up to 4 (`CC_MAJOR_MULT_MAX`) and a productive one resets to 1 (halves, in C `incremental`: a
+  major step productive on the young garbage it also takes otherwise brought the next ones back at once), plus 10 000
+  roots of headroom in C and in Zig `perceus` (`CC_MAJOR_HEADROOM`): at the maximum multiplier the limit is what the last major
+  collection traced, and churn that touches every old object defers about that many roots, so without it a
+  few young roots more decided whether another major collection re-traced the list (kt `live_heap_churn`:
+  majors that reclaimed < 1%); or
+- the tracing region has grown by half (`CC_MAJOR_GROWTH_RATIO`) since the last one, 1 MiB at least
+  (`CC_MAJOR_GROWTH_MIN`): a decrement of a buffered object does not reach the collector, so garbage behind
+  a deferred root only shows in the heap's growth. The pool checks this before it takes a slab
+  (`RG_TRACE_GROW_HOOK` in `regions.inc`, `regions.grow_hook` in Zig). With `--leak-check` or
+  `--alloc malloc` the C tracing region has no pool, and only the first rule applies.
+
+`rt_gc_collect` and program exit run major collections only, so the leak check stays exact. kt
+`big_live_churn` (2M live list nodes relinked): 36 collections each re-traced the list, 2.0 s → 0.4 s;
+`live_heap_churn` 0.26 → 0.10 s. Both C and Zig `perceus` keep the deferred roots in a bitmap set
+(`common/page_set.inc`, `src/common/page_set.zig`, Zig `incremental`'s sets: one bit per 8 bytes of the
+16 KiB pages that hold a member, found through a hash table), which the major collection walks in place; a
+deferred root is buffered and not in the root buffer, so it is never in both. (As a root stack, 8 bytes per
+deferred root, it cost +4-8% peak RSS on those benches.) The C bitmaps come from `calloc`, not the tracing
+pool, whose slab take can start a collection. The other per-object lists are bounded the same way: the
+garbage list of a collection is a stack up to a 512 KiB block (`CC_GARBAGE_STACK_MAX`, Zig
+`GARBAGE_STACK_MAX`) and a bitmap set past it (the exit collection of kt `big_live_churn`'s 2M-node list
+grew a 16 MiB list), and in Zig the gray record stops at the capacity of a 512 KiB block (`GRAY_RECORD_MAX`;
+at 512 KiB / 8 it grew to a 1 MiB block for four entries).
+The set paths are out of line, so collections that never fill the stacks run the same code as before
+(inlined, `PageSet.add` slowed kt `cyclic_garbage` by 7-12%), and the passes the set walks call are forced
+inline (`CC_PASS` in C: as second callers LLVM outlined them, +30% pause time on kt `cyclic_garbage`).
+Zig `perceus` peak RSS: kt `big_live_churn` 145 → 131 MiB, `live_heap_churn` 23.7 → 23.0 MiB, zig `cycles`
+55 → 44 MiB; C `perceus`: kt `big_live_churn` 156 → 119 MiB, `live_heap_churn` 24.5 → 22.4 MiB, C `ops`
+5.8 → 5.4 MiB.
 
 An ArrayList/HashMap field of a traced object is traversed only from its owner and only while its count is
 1 (sole ownership). Every traced object that stores the collection in a field is recorded as a holder
@@ -156,6 +212,17 @@ already scanned black: those leave the buffer, because BLACK in the buffer must 
 object that is a root of a later slice is released but left BLACK with count 0 (like `rt_cc_dead`); its own slice frees it. If the
 very first slice already exceeds the budget, the step finishes in one pass, since every further slice
 would re-trace the same large graph. `rt_gc_collect` and program exit run without a budget.
+
+A step is minor or major with the generation rules of section 5 (same constants, `CC_GENERATIONS 1`): each
+slice of a minor step stops at old objects and defers its old roots, and its live roots if it reached an old
+object; a major step takes the deferred roots with the new ones, in budgeted slices like any step, and only
+a major step that finished updates the major pacing. The deferred roots are a bitmap set, as in `perceus`
+(section 5), and so is the garbage list past 512 KiB: a minor slice defers its roots into the set, an
+unbounded major slice walks the set in place, and a bounded major step slices the set first (up to 64
+roots taken out of it per slice, with a cursor kept over the step; the roots it does not reach stay
+deferred). `rt_gc_collect` and program exit run major steps only. kt `big_live_churn` 2.1 s → 0.42 s
+(pause p50 41 ms → 0.1 ms), `live_heap_churn` 0.22 → 0.13 s; with the set, peak RSS of kt
+`big_live_churn` 159 → 121 MiB, `live_heap_churn` 24.8 → 23.2 MiB, C `ops` 6.1 → 5.2 MiB.
 
 ## 7. Epoch collector (deferred RC, background cycle collection)
 
@@ -194,7 +261,9 @@ reference counted on the mutator, but the collector traverses them, so cycles th
   it visited (`rt_trav_mode` = `RT_TRAV_RELEASE` sets `ctrav`), and the owner's `relo` then only frees
   their memory.
 
-Epoch boundary (log full, 32768 entries): the mutator hands the log over (one mutex round-trip) and frees
+Epoch boundary (log full: adaptive size, at most 32768 entries in C and 8192 in Zig; a log that made 1024
+traced allocations ends at its next entry, so allocation-heavy logs do not hold back more dead cells than
+the queue needs): the mutator hands the log over (one mutex round-trip) and frees
 dead objects returned by the collector under `KX_GC_FREE_BUDGET_US` (default half the target pause, 1.5 ms); allocation also frees
 two returned objects per call. If the collector is more than `KX_GC_MAX_QUEUED` logs behind (adaptive 2-16
 by default, starting at 4; 256 KiB each), the boundary waits (back-pressure); that wait is counted as a pause.
@@ -209,6 +278,8 @@ is large it runs trial deletion; each white component becomes a candidate set. W
 each set gets the Sigma test (sum of member counts equals the member-to-member edges). All sets of one
 detection form one batch (one allocation), validated once a log handed over after the detection has been
 applied: the Delta test (no member dirty). Passing sets are freed, failing members are re-buffered.
+The Zig port counts Sigma while CollectWhite builds each set and credits references from a newer set of
+the same detection into an older one (validated newest first); see [`zig-port.md`](zig-port.md).
 
 The order matters. A candidate can be a live object: the trace counts an edge the mutator stored after the
 last applied log, and the object looks white. Sigma reads current fields but counts as of the
@@ -227,6 +298,12 @@ and compares it with the real count, so real counts are never disturbed. MarkGra
 on the collector thread plus `KX_GC_THREADS - 1` helpers (default `min(cores, 4)`), with atomic header
 updates (CAS on the color, atomic add on the CRC) and shared work stealing; CollectWhite, validation and
 log application stay on the collector thread, separated from the parallel phases by a barrier.
+Scan does not walk down from the roots (Bacon & Rajan): every object MarkGray grayed is a root or on a
+worker's marked list, so each worker scans its own marked list in marking order after the roots, and a
+white object's children are not traversed. An object found externally referenced still blackens what it
+reaches, white or not yet scanned, so the outcome is the same; on garbage this saves one walk of every edge
+(kt `live_heap_churn` 0.21 -> 0.17 s, `big_live_churn` 0.30 -> 0.27 s, `cyclic_garbage` 0.13 -> 0.11 s). The
+incremental major keeps the depth-first Scan (it lists visited objects in `im_seen`, not per worker).
 Parallel phases are used for major detections of at least 2048 roots; small and minor detections run on
 the collector thread alone (measured: more threads only add synchronization there).
 
@@ -257,7 +334,12 @@ macOS `leaks` builds), or any build with `KX_GC_EXIT_DRAIN=1`.
 
 Traced objects use 64 KiB-aligned size-class slabs registered in a page bitmap (one bit per 64 KiB page,
 256 MiB of lazily touched virtual memory), so the collector recognizes traced pointers without
-dereferencing them (acyclic objects may be freed concurrently). The unit test `gc_unit.c`
+dereferencing them (acyclic objects may be freed concurrently). A class allocates first from up to
+4 KiB of cells the mutator freed since the last boundary (newest first, still in the cache; each
+boundary hands them back to their slabs), then from its current slab, then from its partial slabs
+oldest first (a slab joins the tail when its first cell is freed, so refill gets one that has had time
+to collect frees). Random free-and-replace (`gc-churn-epoch`) went from 10.2 to 2.7 ns per operation.
+The unit test `gc_unit.c`
 (immediate-RC protocol) is skipped for `deferred` implementations.
 
 ## 8. Statistics and environment
@@ -273,6 +355,8 @@ dereferencing them (acyclic objects may be freed concurrently). The unit test `g
 | `KX_GC_THREADS` | run time, `epoch` only: collector threads for parallel trial deletion (default min(cores, 4)) |
 | `KX_GC_MAX_QUEUED` | run time, `epoch` only: logs the collector may fall behind before the program waits (default: adaptive, 2-16) |
 | `KX_GC_EXIT_DRAIN=1` | run time, `epoch` only: drain the queue at exit even without `--leak-check` / `--alloc malloc` |
+| `KX_GC_EARLY_SCAN` | run time, C `epoch` only: early validation frees a candidate batch before the queue is applied when no queued log names a member or a member's traced child; it scans at most this many queued entries (default 32 x 32768; 0 disables it) |
+| `KX_GC_EARLY_SCAN_PER_MEMBER` | run time, C `epoch` only: early validation also scans at most this many queued entries per batch member (default 2; 0: no such bound), so the scan costs no more than the member set it is checked against: a whole queue scanned for each small batch was most of the collector's time (kt live_heap_churn 0.31 -> 0.20 s) |
 | `KX_GC_DEBUG=1` | run time, `epoch` only: print epoch/detection/validation counters at each full collection |
 
 ## 9. Adding an implementation

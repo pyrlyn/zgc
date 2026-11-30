@@ -1,0 +1,9 @@
+date=2026-11-30T08:57:52Z
+commit=45ce3a8b510ff7cef779899de1bb4a713c1f083a
+machine=Apple M3 Max ncpu=16
+os=Darwin 27.0.0
+zig=0.17.1 cc=Apple clang version 21.0.0 (clang-2100.4.1.1)
+runs=5 warmups=1 quick=0 gcs= rc perceus incremental epoch compact kt_gcs=epoch perceus incremental
+zkotlin=313e452d6fd0397a95eda9d9ddc9c4ffacfbfb0a
+load_start=11.51 17.37 24.38
+load_end=10.79 12.86 19.67

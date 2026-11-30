@@ -26,7 +26,7 @@ remains 1: the layout in the `cyclic` slot is an additive convention, not a sign
 
 `host.zig` and `runtime_host.zig` must not be linked into the same executable. Both use
 `lib/host_util.zig` for allocation and environment helpers.
-src/common/{object,regions,trial_deletion}.zig
+src/common/{object,regions,trial_deletion,page_set}.zig
 src/{rc,perceus,incremental,epoch}.zig
 tests/native/suite.zig       gc_unit + api_test + traversal + one_pass
 bench/native/ops.zig         port of bench/ops/ops.c
@@ -127,7 +127,10 @@ of a million live objects was a pause of 170-340 ms, whatever the budget. The po
   only thing soundness rests on: `mark` and `scan` only choose the candidates. A member that
   fails stays, and so does all it reaches. What passes is garbage the program cannot reach any
   more: it is released and freed in steps, like the rest of the cycle (it used to be freed in
-  the same piece as the check, which made that piece twice as long).
+  the same piece as the check, which made that piece twice as long). A full collection
+  (`rt_gc_collect`, no pause budget) checks all its candidates as one batch: with batches, garbage
+  referenced from garbage of a later batch failed and waited for another cycle (at exit of
+  kt big_live_churn the whole 2M-node list, traced twice: 367 -> ~190 ms).
 - **Generations.** An object a cycle found live is old (header bit 40). A *minor* cycle, over
   the roots buffered since the last one, does not go into old objects, so it costs what the
   young objects behind its roots cost and not the live heap. Roots that are old, and the roots a
@@ -139,7 +142,9 @@ of a million live objects was a pause of 170-340 ms, whatever the budget. The po
   at least). The second rule is what bounds garbage that goes through old objects: a deferred
   root stays buffered, so later decrements of it never reach the collector, and only the heap's
   growth tells. The pool calls the collector before it takes a page it has no stock for
-  (`regions.grow_hook`).
+  (`regions.grow_hook`). `perceus` (C and `src/perceus.zig`) now has minor and major collections on
+  the same idea, within the classic passes that do modify the counts: `docs/architecture.md` §5,
+  "Generations".
 - **Dead deferred roots.** A buffered object whose count reaches zero is left to the collector
   (`kxgc.h`). In the deferred set it would wait for a major cycle, so the set is gone through
   when the pool has grown by 32 bytes per deferred root (256 KiB at least): one header read per
@@ -159,8 +164,10 @@ of a million live objects was a pause of 170-340 ms, whatever the budget. The po
   step took; less as the buffer fills, and nothing from one threshold on, so garbage cannot be
   buffered faster than it is collected. The clock is read once per 256 objects.
 - **Threshold.** It doubles after a cycle that reclaimed less than a quarter of what it traced
-  (as C) and halves after one that reclaimed at least half. C goes back to the minimum after any
-  productive cycle, which here made the threshold oscillate (10k, 20k, 40k, 10k).
+  and halves after one that reclaimed at least half (`CC_SHRINK_RATIO`), as perceus and both C
+  collectors now do too. Going back to the minimum after any productive cycle made the threshold
+  oscillate (10k, 20k, 40k, 10k). It starts at 2 500 and goes below 10 000 only after a pure cycle
+  (at most 1/8 of what it traced live), as in perceus (docs/architecture.md, adaptive threshold).
 - **`rt_gc_idle_step(budget_us)`** is not in `kxgc.h`. It runs one step with the caller's budget
   (e.g. JS `requestIdleCallback`) and returns the roots still buffered, deferred ones included:
   idle time is when a major cycle costs the program nothing. A cycle only advances when roots
@@ -310,10 +317,44 @@ What differs from `epoch/gc.c` on the mutator side, and what the port had lost.
 - **Slabs.** A slab emptied between two boundaries is reused by the next refill instead of
   waiting for the boundary's flush, and a flush gives at most 64 slabs back to the system.
   `gc-phases-epoch` took a new slab for each size class meanwhile: 309 MB, now 28 MB.
+  Both ports keep up to 4 KiB of freed cells per class on the mutator (`HOT_CLASS_BYTES`) and
+  allocate the newest first; the boundary (and `rt_gc_collect`) hands them back to their slabs. The
+  partial list is FIFO: as LIFO, refill took the slab that had just got its single free cell, and
+  random frees refilled at almost every allocation (`gc-churn-epoch` 10.2 -> 2.7 ns/op).
 - **MarkGray** records every object it grays (C `tw->marked`), not only the roots, so that all
   are settled after the detection. Without it a cycle behind an edge the mutator removed between
   MarkGray and Scan stayed gray with its CRC and was never examined again (`deferredLostEdge` in
   `suite.zig`).
+- **Sigma test.** CollectWhite counts each set's member counts and member-to-member edges as it
+  builds the set (a separate pass over every member did it after the detection, as C does): a
+  count or edge that changes later changes by a logged operation on a member, which fails the set
+  in the Delta test. A reference from a newer set of the same detection into an older one is
+  credited to the older set: it counts as internal, validation goes newest set first, and the
+  older set is freed only once the newer one took those references with it. Without credits, a
+  large garbage structure that small garbage sets pointed into failed and was traced again by
+  the next detection (`kt-zig wide_graph_churn` exit drain: two full detections of 6M objects;
+  8.3 -> 6.0 s, `big_live_churn` 0.73 -> 0.48 s). C still tests without credits.
+- **Detection stacks.** MarkGray traces `c_marked` breadth-first instead of keeping a second work
+  stack of the same objects; Scan goes down the roots and then `c_marked` in marking order, not
+  depth first from the roots (it needed a work stack, and a doubly linked list left one stale entry
+  per node in it), so a white object's children are not traversed: on garbage that was one more
+  walk of every edge, with a cache miss per child (kt-zig epoch `big_live_churn` 0.46 -> 0.38 s,
+  `huge_live_churn` 1.27 -> 1.11, `wide_graph_churn` 5.7 -> 5.15, `cyclic_garbage` -10%); a large
+  detection's member buffer is handed to its candidate batch instead of copied. Exit drain of
+  `kt-zig huge_live_churn` (10M nodes): peak RSS 820 -> 740 MiB, 1.42 -> 1.25 s.
+- **Candidate members** are kept in returned-object chunks (`Members`), not one array: validation
+  hands each chunk to the mutator, compacted, as the list of the members it freed, once the set
+  holding its first member is tested (the rest of a chunk is newer sets, tested before), so a freed
+  member is not copied into a second list and a chunk is freed as its objects are. As an array the
+  members grew by realloc doubling (both blocks resident during the copy: 128 MiB for 10M members)
+  and their returned chunks took as much again while the batch still held it. Sets are mostly
+  pairs, so `validateReady` walks the chunks down with the sets without dividing, and `validate`
+  (one call site, inlined) gets a set as slices, one per chunk it lies in. Peak RSS: `kt-zig
+  huge_live_churn` 764 -> 658 MiB, `wide_graph_churn` 879 -> 826, `big_live_churn` 161 -> 150,
+  `live_heap_churn` 24.1 -> 21.5; `cyclic_garbage` ~5% slower (3912 detections of ~1000 members,
+  cause not found: not the return order, nor fresh chunk memory).
+- **Returns during `rt_gc_collect`.** The mutator frees the objects a full cycle returns while
+  that cycle still runs (`publishReturns` wakes it), not all of them after it.
 - `rt_gc_root_hint(null)` logs nothing (C logs a null entry, which the collector dereferences);
   `KX_GC_LOG_CAP` <= 0 is ignored, as in C.
 
@@ -382,6 +423,14 @@ addresses, and generated code holds raw pointers, so an object can never be relo
   The next walk waits until the pages handed out since the last one began exceed, by 64 KiB, the
   bytes that walk left on the lists (a page the stock gives back to the class that emptied it
   counts as left), so walking costs at most one block per 8 bytes allocated.
+  The walk is a dependent pointer chase over the list, so it prefetches `WALK_PREFETCH_BLOCKS` (32)
+  blocks ahead along the stride between the last two blocks: blocks freed in allocation order sit
+  at a fixed stride, and `gc-phases-rc` 400000 went from 13.1 to 9.6 ns per object.
+  It sorts a run at a time, the blocks that follow each other on one page: their links already
+  chain them, so the run goes in front of the page's sorted blocks with one store into its last
+  block, and a page whose blocks are all found takes none. Blocks freed in allocation order come
+  in runs of a page, so the walk only reads them (`gc-phases-rc` 400000 x 24 rounds: 9.8 to 9.1
+  ns per object).
 
 Memory is never returned to the system, as in C.
 

@@ -54,10 +54,10 @@ linked into every program.
 | `--gc=` | Implementation | Cycles | Notes |
 |---|---|---|---|
 | `perceus` | [`perceus/gc.c`](perceus/gc.c) | collected | Perceus-style RC + synchronous trial-deletion cycle collector over the tracing region (Bacon & Rajan). The original built-in GC, unchanged; it was named `default` until epoch became the default. |
-| `incremental` | [`incremental/gc.c`](incremental/gc.c) | collected | `perceus` with the root buffer processed in slices of 64 under a per-step time budget (`KX_GC_BUDGET_US`, default 500 us); falls back to one pass when a single slice already exceeds the budget. The Zig port ([`src/incremental.zig`](src/incremental.zig)) is another algorithm: trial deletion that leaves the counts alone and runs between any two objects of its work, so a step stays within the budget whatever the size of the live graph; it also runs as wasm32-wasi under JS ([docs/zig-port.md](docs/zig-port.md#incremental-interleaved-trial-deletion)). |
+| `incremental` | [`incremental/gc.c`](incremental/gc.c) | collected | `perceus` with the root buffer processed in slices of 64 under a per-step time budget (`KX_GC_BUDGET_US`, default 500 us); falls back to one pass when a single slice already exceeds the budget. Steps are minor (stop at old objects) or major, with perceus' generation rules ([docs/architecture.md](docs/architecture.md#6-incremental-collector)). The Zig port ([`src/incremental.zig`](src/incremental.zig)) is another algorithm: trial deletion that leaves the counts alone and runs between any two objects of its work, so a step stays within the budget whatever the size of the live graph; it also runs as wasm32-wasi under JS ([docs/zig-port.md](docs/zig-port.md#incremental-interleaved-trial-deletion)). |
 | `epoch` | [`epoch/gc.c`](epoch/gc.c) | collected | **Default** (also `--gc=default`). Deferred RC for possibly cyclic objects: the program logs reference operations per epoch, a background thread applies them and runs concurrent cycle detection with Delta/Sigma validation. See [`docs/architecture.md`](docs/architecture.md#7-epoch-collector-deferred-rc-background-cycle-collection). |
 | `rc` | [`rc/gc.c`](rc/gc.c) | leak | Same RC and regions, no cycle collector. Baseline for the collector's cost. |
-| `compact` | [`src/compact.zig`](src/compact.zig) (Zig only; [`compact/caps`](compact/caps)) | collected | Small synchronous trial-deletion collector with no statistics, no pool and no clock. ZKotlin's default for `--target=js`. |
+| `compact` | [`src/compact.zig`](src/compact.zig) (Zig only; [`compact/caps`](compact/caps)) | collected | Small synchronous trial-deletion collector with no statistics and no clock. ZKotlin's default for `--target=js`, where (on wasm) its objects come from libc malloc with no pool; natively they come from the shared region pools like every other collector's. |
 
 Full description (object layout, RC + Perceus, regions, cycle collector, ownership rules):
 [`docs/architecture.md`](docs/architecture.md).
@@ -109,6 +109,8 @@ Paired Mac Zig timings are not in this repo yet. Linux VM logs are not Mac.
 | `KX_GC_THREADS` | run | `epoch`: collector threads (default min(cores, 4)) |
 | `KX_GC_MAX_QUEUED` | run | `epoch`: logs the collector may lag before the program waits (default: adaptive, 2-16) |
 | `KX_GC_EXIT_DRAIN` | run | `epoch`: `1` drains the queue at exit in any build |
+| `KX_GC_EARLY_SCAN` | run | C `epoch`: queued log entries early validation may scan for a candidate batch before it waits for the queue (default 32 x 32768; 0 disables early validation) |
+| `KX_GC_EARLY_SCAN_PER_MEMBER` | run | C `epoch`: at most this many queued entries per batch member, too (default 2; 0: no such bound) |
 
 `ZKOTLIN_GC` and `ZKOTLIN_GC_DIR` are the canonical names used by `zkotlinc`. The deprecated
 `NEWKOTLIN_GC` and `NEWKOTLIN_GC_DIR` names (and `NEWKOTLIN_BDWGC_DIR` for the Boehm benchmark

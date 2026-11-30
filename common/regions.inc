@@ -51,8 +51,10 @@ void rt_free_trace(void *p, int64_t size) { (void)size; rt_leak_obj(-1); rg_free
 #define RT_SIZE_CLASS_SHIFT 3            /* 8-byte granularity */
 #define RT_SLAB_BYTES (1 << 16)          /* 64 KiB bump-allocated slab */
 /* Free list per size class (singly linked through the first word of each free block) + current slab.
- * Freed blocks are never returned to malloc; memory is reused only for the same size class. */
-typedef struct { void *free_list[RT_CLASSES + 1]; char *ptr, *end; } Pool;
+ * Freed blocks are never returned to malloc; memory is reused only for the same size class.
+ * `slabs` counts the slabs taken from malloc (the pool's growth); `grow`, if set, runs before the pool
+ * takes one, and may free blocks of the class asked for (perceus: a major cycle collection). */
+typedef struct { void *free_list[RT_CLASSES + 1]; char *ptr, *end; size_t slabs; void (*grow)(void); } Pool;
 static inline void *pool_alloc(Pool *pl, int64_t size) {
     size_t cls = ((size_t)size + 7) >> RT_SIZE_CLASS_SHIFT;
     if (cls > RT_CLASSES) { void *q = malloc((size_t)size); if (!q) rt_panic("OutOfMemoryError"); return q; }
@@ -60,9 +62,14 @@ static inline void *pool_alloc(Pool *pl, int64_t size) {
     if (p) { pl->free_list[cls] = *(void **)p; return p; }
     size_t bytes = cls << RT_SIZE_CLASS_SHIFT;
     if (pl->ptr + bytes > pl->end) {
+        if (pl->grow) {
+            pl->grow();
+            if ((p = pl->free_list[cls])) { pl->free_list[cls] = *(void **)p; return p; }
+        }
         pl->ptr = malloc(RT_SLAB_BYTES);   /* the tail of the old slab is abandoned */
         if (!pl->ptr) rt_panic("OutOfMemoryError");
         pl->end = pl->ptr + RT_SLAB_BYTES;
+        pl->slabs++;
     }
     p = pl->ptr; pl->ptr += bytes;
     return p;
@@ -87,11 +94,27 @@ void rt_free(void *p, int64_t size) { (void)size; free(p); }
 void *rt_alloc_trace(int64_t size) { return rt_alloc(size); }
 void rt_free_trace(void *p, int64_t size) { rt_free(p, size); }
 #else
+#ifdef RG_TRACE_GROW_HOOK
+static void RG_TRACE_GROW_HOOK(void);
+static Pool trace_pool = { .grow = RG_TRACE_GROW_HOOK };
+#else
 static Pool trace_pool;
+#endif
 void *rt_alloc_trace(int64_t size) { return pool_alloc(&trace_pool, size); }
 void rt_free_trace(void *p, int64_t size) { pool_free(&trace_pool, p, size); }
+#define RG_TRACE_POOLED 1
 #endif
 #endif
+
+/* Slabs the tracing region has taken from malloc so far (its growth); 0 when it uses malloc directly
+ * (--leak-check, --alloc malloc), where RG_TRACE_GROW_HOOK is never called either. */
+static inline size_t rg_trace_slabs(void) {
+#ifdef RG_TRACE_POOLED
+    return trace_pool.slabs;
+#else
+    return 0;
+#endif
+}
 
 /* Runtime storage that may hold references: plain malloc for the RC implementations. */
 void *rt_gc_mem_alloc(size_t n) { void *p = malloc(n); if (!p && n) rt_panic("OutOfMemoryError"); return p; }
