@@ -241,7 +241,11 @@ const Pages = struct {
                     const a = @intFromPtr(b);
                     const ahead = a +% (a -% last) *% WALK_PREFETCH_BLOCKS;
                     last = a;
-                    if (ahead != 0) @prefetch(@as([*]const u8, @ptrFromInt(ahead)), .{ .rw = .read });
+                    // Not on wasm: wasm has no prefetch, and ZKotlin's JS backend (--target=js
+                    // translates the wasm32 bitcode) rejects @llvm.prefetch.
+                    if (comptime !is_wasm) {
+                        if (ahead != 0) @prefetch(@as([*]const u8, @ptrFromInt(ahead)), .{ .rw = .read });
+                    }
                     const n = link(b).*;
                     const more = if (n) |p| pageOf(p) == pg else false;
                     if (!more or budget == 0 or nfree == cap) break n;
