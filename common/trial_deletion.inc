@@ -20,7 +20,7 @@
 #error "define CC_CLAIM_SKIPS_BUFFERED (0 or 1) before including trial_deletion.inc"
 #endif
 
-// Generations (CC_GENERATIONS 1, perceus): an object ScanBlack restored is old (OLD_BIT). A minor
+// Generations (CC_GENERATIONS 1, perceus and incremental): an object ScanBlack restored is old (OLD_BIT). A minor
 // collection (cc_minor) stops at objects that were old when it started: MarkGray decrements the edge
 // to one but does not go into it, ScanBlack restores that edge without going into it either. An old
 // object then counts as referenced from outside, which only keeps more objects, so a minor collection

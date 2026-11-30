@@ -134,9 +134,9 @@ Adaptive threshold: if a collection reclaimed less than 1/4 of what it traced (t
 relinked LRU nodes), the threshold doubles, up to 2^18; one that reclaimed at least half of what it traced
 halves it, down to 10 000, and one in between leaves it. (A reset to 10 000 after any productive collection
 re-traced a live structure behind the roots at 10k, 20k, 40k, ... roots: kt `live_heap_churn` ran 2x slower.)
-In `perceus` the threshold paces minor collections only (below).
+In `perceus` and C `incremental` the threshold paces minor collections only (below).
 
-Generations (`perceus`, C and Zig; `CC_GENERATIONS` in `trial_deletion.inc`, off for `incremental`). An
+Generations (`perceus`, C and Zig, and C `incremental`, section 6; `CC_GENERATIONS` in `trial_deletion.inc`). An
 object `scan_black` restored is *old* (header bit 35). A **minor** collection takes the roots buffered since
 the last one and stops at objects that were old when it started: MarkGray decrements the edge to an old
 object but does not go into it, ScanBlack restores that edge without going into it. An old object thus
@@ -184,6 +184,17 @@ already scanned black: those leave the buffer, because BLACK in the buffer must 
 object that is a root of a later slice is released but left BLACK with count 0 (like `rt_cc_dead`); its own slice frees it. If the
 very first slice already exceeds the budget, the step finishes in one pass, since every further slice
 would re-trace the same large graph. `rt_gc_collect` and program exit run without a budget.
+
+A step is minor or major with the generation rules of section 5 (same constants, `CC_GENERATIONS 1`): each
+slice of a minor step stops at old objects and defers its old roots, and its live roots if it reached an old
+object; a major step takes the deferred roots with the new ones, in budgeted slices like any step, and only
+a major step that finished updates the major pacing. The deferred roots stay in the step's own buffer (a
+slice moves its kept roots to the front, the deferred ones are compacted after it), which then merges into
+the deferred set (the larger buffer absorbs the smaller), so a root is never held in two buffers: with
+every live object buffered (`ops`), the deferred set and the root buffer together hold what the single
+buffer held before. `rt_gc_collect` and program exit run major steps only. kt `big_live_churn` 2.1 s →
+0.42 s (pause p50 41 ms → 0.1 ms), `live_heap_churn` 0.22 → 0.13 s; peak RSS +7% on `big_live_churn`
+and +8% on C `ops` (8 bytes per deferred root).
 
 ## 7. Epoch collector (deferred RC, background cycle collection)
 

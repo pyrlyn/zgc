@@ -12,9 +12,11 @@
 // because every further slice would re-trace the same graph.
 #include <stdint.h>
 #include <stdlib.h>
+#define RG_TRACE_GROW_HOOK cc_on_grow
 #include "../common/regions.inc"
 #include "../common/object.inc"
 #define CC_CLAIM_SKIPS_BUFFERED 0   /* later slices' roots are claimed too; their own slice frees them */
+#define CC_GENERATIONS 1
 #include "../common/trial_deletion.inc"
 
 #define CC_SLICE 64                       /* roots per atomic slice */
@@ -28,6 +30,48 @@ static int64_t cc_budget_ns = -1;         /* per-step budget, read lazily from K
 static KxGcStats gc_stats;
 
 static void collect_step(int full);
+
+/* Generations (trial_deletion.inc), as in perceus/gc.c: a step is minor unless a major one is due. A minor
+ * step's slices stop at old objects; a slice's old roots, and its live roots if it reached an old object,
+ * stay buffered in cc_deferred for the next major step, which takes them with the new roots and goes
+ * everywhere (in budgeted slices like any step). A major step is due when
+ *   - as many roots are deferred as 1 / CC_MAJOR_TRACED_RATIO of the objects the last completed major step
+ *     traced (CC_THRESHOLD at least), times cc_major_mult (doubles after an unproductive major step, up to
+ *     CC_MAJOR_MULT_MAX; a productive one resets it), or
+ *   - the tracing region has grown by 1 / CC_MAJOR_GROWTH_RATIO since the last major step (CC_MAJOR_GROWTH_MIN
+ *     slabs at least; the pool checks before it takes a slab, RG_TRACE_GROW_HOOK).
+ * rt_gc_collect runs major steps only. */
+#define CC_MAJOR_TRACED_RATIO 4
+#define CC_MAJOR_GROWTH_RATIO 2
+#define CC_MAJOR_GROWTH_MIN 16     /* slabs: 1 MiB */
+#define CC_MAJOR_MULT_MAX 4
+static size_t cc_major_mult = 1;
+static PtrStack cc_deferred;       /* buffered roots left to the next major step */
+static size_t cc_major_traced;     /* objects the last completed major step traced */
+static size_t cc_major_slabs;      /* rg_trace_slabs() after the last completed major step */
+static int cc_force_major;         /* rt_gc_collect: every step is a major one */
+
+static int grow_due(void) {
+    size_t grown = rg_trace_slabs() - cc_major_slabs, at = cc_major_slabs / CC_MAJOR_GROWTH_RATIO;
+    return grown >= (at > CC_MAJOR_GROWTH_MIN ? at : CC_MAJOR_GROWTH_MIN);
+}
+static int major_due(void) {
+    if (cc_deferred.len == 0) return 0;
+    size_t at = cc_major_traced / CC_MAJOR_TRACED_RATIO;
+    return cc_deferred.len >= (at > CC_THRESHOLD ? at : CC_THRESHOLD) * cc_major_mult || grow_due();
+}
+
+/* Takes a buffer of deferred roots: the larger of it and cc_deferred absorbs the smaller. */
+static void merge_deferred(PtrStack more) {
+    if (more.len == 0) { free(more.items); return; }
+    if (more.cap > cc_deferred.cap) { PtrStack t = cc_deferred; cc_deferred = more; more = t; }
+    for (size_t i = 0; i < more.len; i++) stack_push(&cc_deferred, more.items[i]);
+    free(more.items);
+}
+
+static void cc_on_grow(void) {
+    if (!cc_running && !rt_rel_draining && cc_deferred.len && grow_due()) collect_step(0);
+}
 
 void rt_cc_possible_root(void *obj) {
     set_color(obj, PURPLE);
@@ -43,8 +87,9 @@ void rt_cc_dead(void *obj) {
     if (!is_buffered(obj)) vtab(obj)->freemem(obj);
 }
 
-/* MarkRoots for one slice. Keeps (compacted to the front of `roots`) the roots that are still PURPLE
- * with a live count and mark-grays them. Every other root leaves the buffer here: it was either
+/* MarkRoots for one slice. Keeps (moved to the front of `roots`) the roots that are still PURPLE with a
+ * live count and mark-grays them; the old ones of a minor slice stay buffered where they are (deferred,
+ * see collect_slice). Every other root leaves the buffer here (its entry becomes NULL): it was either
  * re-blackened by a later increment (still live, nothing to do) or died while buffered (BLACK, count 0),
  * in which case this is the moment it gets freed. Returns the number of roots kept. */
 static size_t mark_roots(void **roots, size_t n) {
@@ -52,10 +97,13 @@ static size_t mark_roots(void **roots, size_t n) {
     for (size_t i = 0; i < n; i++) {
         void *root = roots[i];
         if (color(root) == PURPLE && ref_count(root) > 0) {
+            if (cc_minor && is_old(root)) continue;
             mark_gray(root);
+            roots[i] = roots[kept];   /* a deferred root or NULL */
             roots[kept++] = root;
             continue;
         }
+        roots[i] = NULL;
         clear_buffered(root);
         if (color(root) == BLACK && ref_count(root) == 0) vtab(root)->freemem(root);
     }
@@ -63,11 +111,21 @@ static size_t mark_roots(void **roots, size_t n) {
 }
 
 /* ScanRoots + CollectRoots over the kept roots, in the order of Bacon & Rajan: every root is scanned
- * before any root leaves the buffer, and only then is garbage collected from each root. */
+ * before any root leaves the buffer, and only then is garbage collected from each root. A live root of a
+ * minor slice that reached an old object stays buffered and deferred (ScanBlack made it old); the
+ * entries of the others become NULL. */
 static void scan_and_collect_roots(void **roots, size_t kept) {
     for (size_t i = 0; i < kept; i++) scan(roots[i]);
-    for (size_t i = 0; i < kept; i++) clear_buffered(roots[i]);
-    for (size_t i = 0; i < kept; i++) collect_white(roots[i]);
+    for (size_t i = 0; i < kept; i++) {
+        void *root = roots[i];
+        if (cc_hit_old && color(root) == BLACK) set_color(root, PURPLE);
+        else clear_buffered(root);
+    }
+    for (size_t i = 0; i < kept; i++) {
+        if (is_buffered(roots[i])) continue;
+        collect_white(roots[i]);
+        roots[i] = NULL;
+    }
 }
 
 /* Releases the acyclic children and untraced fields of everything CollectWhite found, then frees it. Garbage
@@ -87,11 +145,15 @@ static size_t free_garbage(void) {
     return freed;
 }
 
-/* Full trial deletion over one slice roots[0..n) (all buffered, PURPLE or BLACK). Returns objects freed. */
+/* Full trial deletion over one slice roots[0..n) (all buffered, PURPLE or BLACK). Returns objects freed.
+ * The deferred roots are left in roots[0..n) and every other entry is NULL. */
 static size_t collect_slice(void **roots, size_t n) {
+    cc_hit_old = 0;
     size_t kept = mark_roots(roots, n);
     scan_and_collect_roots(roots, kept);
-    return free_garbage();
+    size_t freed = free_garbage();
+    release_lost();
+    return freed;
 }
 
 static int64_t budget_ns(void) {
@@ -109,11 +171,15 @@ static inline size_t min_size(size_t a, size_t b) { return a < b ? a : b; }
  * slice is already over budget, the cost is a large graph shared by the roots (re-traced by every slice),
  * so slicing would multiply work without shortening the pause; the step then takes all remaining roots
  * as one slice, as does an unbounded step from the start. */
-static size_t run_slices(void **roots, size_t len, int unbounded, int64_t start, int64_t budget, size_t *reclaimed) {
+/* The deferred roots of the processed slices are moved down to roots[0..*deferred): the buffer they came
+ * in holds them until the step merges it into cc_deferred, so the roots are never held twice. */
+static size_t run_slices(void **roots, size_t len, int unbounded, int64_t start, int64_t budget, size_t *reclaimed,
+                         size_t *deferred) {
     size_t done = 0;
     while (done < len) {
         size_t n = unbounded ? len - done : min_size(len - done, CC_SLICE);
         *reclaimed += collect_slice(roots + done, n);
+        for (size_t i = done; i < done + n; i++) if (roots[i]) roots[(*deferred)++] = roots[i];
         done += n;
         if (unbounded || rt_nanos() - start <= budget) continue;
         int first_slice = done == n;
@@ -143,27 +209,50 @@ static void schedule_next_step(size_t roots_left) {
 /* One collector step: slices until the buffer is empty or (unless `full`) the budget is spent.
  * The buffer is detached first, so roots buffered while freeing garbage go to a fresh buffer. */
 static void collect_step(int full) {
-    if (cc_running || cc_roots.len == 0) return;
+    if (cc_running || (cc_roots.len == 0 && !(cc_deferred.len && (cc_force_major || major_due())))) return;
     cc_running = 1;
     int64_t budget = budget_ns();
     int64_t start = rt_nanos();
 #ifdef RT_LEAKCHECK
     cc_runs++;
 #endif
+    int major = cc_force_major || major_due();
     PtrStack roots = cc_roots; cc_roots = (PtrStack){0};
-    size_t reclaimed = 0;
+    if (major) {   /* the smaller buffer is appended to the larger one: one copy of the roots, not two */
+        PtrStack more = cc_deferred; cc_deferred = (PtrStack){0};
+        if (more.len > roots.len) { PtrStack t = roots; roots = more; more = t; }
+        for (size_t i = 0; i < more.len; i++) stack_push(&roots, more.items[i]);
+        free(more.items);
+    }
+    cc_minor = !major;
+    size_t reclaimed = 0, deferred = 0;
     cc_traced = 0;
-    size_t done = run_slices(roots.items, roots.len, full, start, budget, &reclaimed);
+    size_t done = run_slices(roots.items, roots.len, full, start, budget, &reclaimed, &deferred);
+    cc_minor = 0;
     requeue_roots(roots.items, done, roots.len);
-    free(roots.items);
-    adapt_threshold(reclaimed);
-    schedule_next_step(roots.len - done);
+    size_t left = roots.len - done;
+    roots.len = deferred;
+    merge_deferred(roots);
+    if (!major) adapt_threshold(reclaimed);   /* the threshold paces minor steps */
+    else if (left == 0) {
+        cc_major_traced = cc_traced;
+        cc_major_slabs = rg_trace_slabs();
+        if (reclaimed * CC_PRODUCTIVE_RATIO >= cc_traced) cc_major_mult = 1;
+        else if (cc_major_mult < CC_MAJOR_MULT_MAX) cc_major_mult *= 2;
+    }
+    schedule_next_step(left);
     gc_stats.collections++;
     gc_stats.reclaimed += (int64_t)reclaimed;
     stats_add_pause(&gc_stats, rt_nanos() - start);
     cc_running = 0;
 }
 
-void rt_gc_collect(void) { while (cc_roots.len && !cc_running) collect_step(1); }
+/* Runs until the buffers are empty: freeing garbage can buffer the roots of garbage it alone kept reachable. */
+void rt_gc_collect(void) {
+    if (cc_running) return;
+    cc_force_major = 1;
+    while (cc_roots.len || cc_deferred.len) collect_step(1);
+    cc_force_major = 0;
+}
 const char *rt_gc_name(void) { return "incremental"; }
 void rt_gc_stats(KxGcStats *out) { *out = gc_stats; }
