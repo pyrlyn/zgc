@@ -109,6 +109,8 @@ Paired Mac Zig timings are not in this repo yet. Linux VM logs are not Mac.
 | `KX_GC_THREADS` | run | `epoch`: collector threads (default min(cores, 4)) |
 | `KX_GC_MAX_QUEUED` | run | `epoch`: logs the collector may lag before the program waits (default: adaptive, 2-16) |
 | `KX_GC_EXIT_DRAIN` | run | `epoch`: `1` drains the queue at exit in any build |
+| `KX_GC_EARLY_SCAN` | run | C `epoch`: queued log entries early validation may scan for a candidate batch before it waits for the queue (default 32 x 32768; 0 disables early validation) |
+| `KX_GC_EARLY_SCAN_PER_MEMBER` | run | C `epoch`: at most this many queued entries per batch member, too (default 2; 0: no such bound) |
 
 `ZKOTLIN_GC` and `ZKOTLIN_GC_DIR` are the canonical names used by `zkotlinc`. The deprecated
 `NEWKOTLIN_GC` and `NEWKOTLIN_GC_DIR` names (and `NEWKOTLIN_BDWGC_DIR` for the Boehm benchmark

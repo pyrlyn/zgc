@@ -1388,7 +1388,15 @@ static size_t validate_ready(uint64_t upto, int force) {
 // once. Otherwise it waits as before. Queued logs are immutable once handed off; scanning them is bounded
 // by EARLY_SCAN_MAX entries (KX_GC_EARLY_SCAN; 0 disables).
 #define EARLY_SCAN_MAX (32 * LOG_CAP)
-static int64_t early_scan_max = -1, dbg_early_ok, dbg_early_hit, dbg_early_skip;
+/* ...and to EARLY_SCAN_PER_MEMBER queued entries per batch member (KX_GC_EARLY_SCAN_PER_MEMBER; 0: no such
+ * bound): scanning the queue then costs no more than the member set the scan is checked against (a
+ * member and its traced children, about 3 inserts per member). Scanning the whole queue for every small
+ * batch was most of the collector's time when every batch went early (kt live_heap_churn: ~600 members
+ * against ~16000 queued entries, 6400 times; validate 129 ms, 26 without the scans), and the collector
+ * is what the mutator waits for: 0.31 -> 0.20 s (big_live_churn 0.43 -> 0.31, cyclic_garbage
+ * 0.15 -> 0.13; 4 per member left cyclic_garbage at 0.15, 1 was no better than 2). */
+#define EARLY_SCAN_PER_MEMBER 2
+static int64_t early_scan_max = -1, early_scan_per_member = -1, dbg_early_ok, dbg_early_hit, dbg_early_skip;
 /* Open-addressing pointer set; `used` lists the occupied slots so clearing costs O(n), not O(capacity) */
 typedef struct { void **k; size_t cap, n; PtrStack used; } PSet;
 static PSet es;
@@ -1413,6 +1421,7 @@ static void es_child(void *t) { if (t && is_traced(t)) ps_add(&es, t); }
 #define ES_MAX_LOGS 64
 static size_t try_early(uint64_t applied_seq) {
     if (early_scan_max < 0) { const char *e = getenv("KX_GC_EARLY_SCAN"); early_scan_max = e && *e ? atoll(e) : EARLY_SCAN_MAX; }
+    if (early_scan_per_member < 0) { const char *e = getenv("KX_GC_EARLY_SCAN_PER_MEMBER"); early_scan_per_member = e && *e ? atoll(e) : EARLY_SCAN_PER_MEMBER; }
     if (!early_scan_max) return 0;
     Log *pend[ES_MAX_LOGS]; size_t np = 0, entries = 0; uint64_t h;
     pthread_mutex_lock(&mu);
@@ -1427,8 +1436,8 @@ static size_t try_early(uint64_t applied_seq) {
         Batch *b = *pp;
         if (b->tried || h <= b->valid_after) { pp = &b->next; continue; }
         b->tried = 1;
-        if (!complete || (int64_t)entries > early_scan_max) { dbg_early_skip++; pp = &b->next; continue; }
         size_t n = b->nsets ? b->ends[b->nsets - 1] : 0;
+        if (!complete || (int64_t)entries > early_scan_max || (early_scan_per_member > 0 && entries > (size_t)early_scan_per_member * n)) { dbg_early_skip++; pp = &b->next; continue; }
         ps_clear(&es);
         for (size_t i = 0; i < n; i++) { ps_add(&es, b->members[i]); vtab(b->members[i])->trav(b->members[i], es_child); }
         int hit = 0;

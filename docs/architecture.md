@@ -317,6 +317,8 @@ The unit test `gc_unit.c`
 | `KX_GC_THREADS` | run time, `epoch` only: collector threads for parallel trial deletion (default min(cores, 4)) |
 | `KX_GC_MAX_QUEUED` | run time, `epoch` only: logs the collector may fall behind before the program waits (default: adaptive, 2-16) |
 | `KX_GC_EXIT_DRAIN=1` | run time, `epoch` only: drain the queue at exit even without `--leak-check` / `--alloc malloc` |
+| `KX_GC_EARLY_SCAN` | run time, C `epoch` only: early validation frees a candidate batch before the queue is applied when no queued log names a member or a member's traced child; it scans at most this many queued entries (default 32 x 32768; 0 disables it) |
+| `KX_GC_EARLY_SCAN_PER_MEMBER` | run time, C `epoch` only: early validation also scans at most this many queued entries per batch member (default 2; 0: no such bound), so the scan costs no more than the member set it is checked against: a whole queue scanned for each small batch was most of the collector's time (kt live_heap_churn 0.31 -> 0.20 s) |
 | `KX_GC_DEBUG=1` | run time, `epoch` only: print epoch/detection/validation counters at each full collection |
 
 ## 9. Adding an implementation
