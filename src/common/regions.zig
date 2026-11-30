@@ -558,25 +558,9 @@ pub fn debugPoolPages() usize {
     return pages.carved;
 }
 
-// C regions.inc: NULL is a valid result for n == 0 (malloc(0) / realloc(p, 0) may return
-// it); only a failed non-empty request is OutOfMemoryError.
-pub fn memAlloc(n: usize) ?*anyopaque {
-    const p = std.c.malloc(n);
-    if (p == null and n != 0) host.oom();
-    return p;
-}
-
-pub fn memCalloc(n: usize) ?*anyopaque {
-    const p = std.c.calloc(1, n);
-    if (p == null and n != 0) host.oom();
-    return p;
-}
-
-pub fn memRealloc(p: ?*anyopaque, n: usize) ?*anyopaque {
-    const q = std.c.realloc(p, n);
-    if (q == null and n != 0) host.oom();
-    return q;
-}
+pub const memAlloc = host.memAlloc;
+pub const memCalloc = host.memCalloc;
+pub const memRealloc = host.memRealloc;
 
 pub fn memFree(p: ?*anyopaque) void {
     host.free(p);

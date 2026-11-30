@@ -16,10 +16,28 @@ pub fn calloc(n: usize) *anyopaque {
 }
 /// `n` must be non-zero: realloc(p, 0) may legally return NULL (glibc frees p),
 /// which this non-null signature cannot express. Size-0 callers go through
-/// `regions.memRealloc` / `rt_gc_mem_realloc`, which handle it.
+/// `memRealloc` / `rt_gc_mem_realloc`, which handle it.
 pub fn realloc(p: ?*anyopaque, n: usize) *anyopaque {
     std.debug.assert(n != 0);
     return c.realloc(p, n) orelse oom();
+}
+
+// The rt_gc_mem_* allocators. C regions.inc: NULL is a valid result for n == 0 (malloc(0) /
+// realloc(p, 0) may return it); only a failed non-empty request is OutOfMemoryError.
+pub fn memAlloc(n: usize) ?*anyopaque {
+    const p = c.malloc(n);
+    if (p == null and n != 0) oom();
+    return p;
+}
+pub fn memCalloc(n: usize) ?*anyopaque {
+    const p = c.calloc(1, n);
+    if (p == null and n != 0) oom();
+    return p;
+}
+pub fn memRealloc(p: ?*anyopaque, n: usize) ?*anyopaque {
+    const q = c.realloc(p, n);
+    if (q == null and n != 0) oom();
+    return q;
 }
 pub fn free(p: ?*anyopaque) void {
     c.free(p);
