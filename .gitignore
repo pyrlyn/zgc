@@ -3,3 +3,7 @@ zig-out/
 .zig-0.17.1/
 coverage/
 zig-out-wasm/
+
+# zbmk local install and reports
+.tools/
+zbmk-out/

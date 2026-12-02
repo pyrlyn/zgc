@@ -10,7 +10,7 @@ zgc collectors vs [Boehm GC](https://github.com/bdwgc/bdwgc) 8.2.12 on C ports o
 **Environment.** Lima VM (`vz`, aarch64) with Ubuntu 26.04 LTS (Linux 7.0.0-28), 2 vCPU and 4 GiB RAM,
 on an Apple M3 Max host. The VM keeps the runs away from host noise. Compilers: clang 21.1.8 (`-O3
 -flto` for the C collectors and Boehm's wrapper) and Zig 0.17.1 (`gc-libs`, ReleaseFast). Full setup,
-method and every table: [docs/benchmarks/zgc/](docs/benchmarks/zgc/README.md).
+method and every table: [docs/benchmarks/zgc/](docs/benchmarks/zgc/README.md). The same workload binaries can also be run with [zbmk](https://github.com/pyrlyn/zbmk) and drawn with [pyrlyn-charts](https://github.com/pyrlyn/benchcharts); see [docs/benchmarks/ZBMK.md](docs/benchmarks/ZBMK.md).
 
 ![Throughput and allocation latency, zgc vs Boehm](docs/benchmarks/zgc/vs-boehm-throughput-latency.svg)
 ![Peak and average RSS, zgc vs Boehm](docs/benchmarks/zgc/vs-boehm-memory.svg)

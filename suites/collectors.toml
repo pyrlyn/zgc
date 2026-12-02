@@ -1,0 +1,161 @@
+# Every collector configuration produced by bench/workloads/build.sh.
+# Run after the binaries exist: python3 scripts/zbmk_bench.py run --suite collectors
+name = "collectors"
+description = "All zgc collector configurations and Boehm GC on the C micro-benchmark ports"
+profile = "server"
+
+[defaults]
+warmups = 1
+runs = 5
+timeout_ms = 180000
+
+[[runtimes]]
+name = "c-perceus"
+kind = "cli"
+command = ["../.tools/bench-bin/workloads.c-perceus", "{args}"]
+version_args = []
+
+[[runtimes]]
+name = "c-incremental"
+kind = "cli"
+command = ["../.tools/bench-bin/workloads.c-incremental", "{args}"]
+version_args = []
+
+[[runtimes]]
+name = "c-epoch"
+kind = "cli"
+command = ["../.tools/bench-bin/workloads.c-epoch", "{args}"]
+version_args = []
+
+[[runtimes]]
+name = "c-rc"
+kind = "cli"
+command = ["../.tools/bench-bin/workloads.c-rc", "{args}"]
+version_args = []
+
+[[runtimes]]
+name = "c-boehm"
+kind = "cli"
+command = ["../.tools/bench-bin/workloads.c-boehm", "{args}"]
+version_args = []
+
+[[runtimes]]
+name = "c-epoch-t1"
+kind = "cli"
+command = ["../scripts/zbmk_invoke.py", "--env", "KX_GC_THREADS=1", "--", "../.tools/bench-bin/workloads.c-epoch-t1", "{args}"]
+version_args = []
+
+[[runtimes]]
+name = "zig-rc"
+kind = "cli"
+command = ["../.tools/bench-bin/workloads.zig-rc", "{args}"]
+version_args = []
+
+[[runtimes]]
+name = "zig-perceus"
+kind = "cli"
+command = ["../.tools/bench-bin/workloads.zig-perceus", "{args}"]
+version_args = []
+
+[[runtimes]]
+name = "zig-incremental"
+kind = "cli"
+command = ["../.tools/bench-bin/workloads.zig-incremental", "{args}"]
+version_args = []
+
+[[runtimes]]
+name = "zig-epoch"
+kind = "cli"
+command = ["../.tools/bench-bin/workloads.zig-epoch", "{args}"]
+version_args = []
+
+[[runtimes]]
+name = "zig-compact"
+kind = "cli"
+command = ["../.tools/bench-bin/workloads.zig-compact", "{args}"]
+version_args = []
+
+[[runtimes]]
+name = "zig-rc-pool"
+kind = "cli"
+command = ["../.tools/bench-bin/workloads.zig-rc-pool", "{args}"]
+version_args = []
+
+[[runtimes]]
+name = "zig-perceus-pool"
+kind = "cli"
+command = ["../.tools/bench-bin/workloads.zig-perceus-pool", "{args}"]
+version_args = []
+
+[[runtimes]]
+name = "zig-incremental-pool"
+kind = "cli"
+command = ["../.tools/bench-bin/workloads.zig-incremental-pool", "{args}"]
+version_args = []
+
+[[runtimes]]
+name = "zig-epoch-pool"
+kind = "cli"
+command = ["../.tools/bench-bin/workloads.zig-epoch-pool", "{args}"]
+version_args = []
+
+[[runtimes]]
+name = "zig-compact-pool"
+kind = "cli"
+command = ["../.tools/bench-bin/workloads.zig-compact-pool", "{args}"]
+version_args = []
+
+[[runtimes]]
+name = "zig-rc-plain-malloc"
+kind = "cli"
+command = ["../.tools/bench-bin/workloads.zig-rc-plain-malloc", "{args}"]
+version_args = []
+
+[[runtimes]]
+name = "zig-perceus-plain-malloc"
+kind = "cli"
+command = ["../.tools/bench-bin/workloads.zig-perceus-plain-malloc", "{args}"]
+version_args = []
+
+[[runtimes]]
+name = "zig-incremental-plain-malloc"
+kind = "cli"
+command = ["../.tools/bench-bin/workloads.zig-incremental-plain-malloc", "{args}"]
+version_args = []
+
+[[runtimes]]
+name = "zig-epoch-plain-malloc"
+kind = "cli"
+command = ["../.tools/bench-bin/workloads.zig-epoch-plain-malloc", "{args}"]
+version_args = []
+
+[[runtimes]]
+name = "zig-compact-plain-malloc"
+kind = "cli"
+command = ["../.tools/bench-bin/workloads.zig-compact-plain-malloc", "{args}"]
+version_args = []
+
+
+[[benchmarks]]
+name = "alloc_throughput"
+args = ["alloc_throughput"]
+
+[[benchmarks]]
+name = "short_lived"
+args = ["short_lived"]
+
+[[benchmarks]]
+name = "cyclic_garbage"
+args = ["cyclic_garbage"]
+
+[[benchmarks]]
+name = "live_heap_churn"
+args = ["live_heap_churn"]
+
+[[benchmarks]]
+name = "big_live_churn"
+args = ["big_live_churn"]
+
+[[benchmarks]]
+name = "huge_live_churn"
+args = ["huge_live_churn"]
