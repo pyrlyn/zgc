@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regenerate the zgc benchmark charts (Python standard library only).
+"""Regenerate the zgc benchmark charts with the pyrlyn-charts library.
 
     python3 docs/benchmarks/charts/zgc_charts.py [DIR] [--no-png]
 
@@ -9,16 +9,18 @@ per-workload medians and the ops.c rows) and writes, per group, three charts as 
     vs-boehm-{throughput-latency,memory,pauses}      the main zgc collectors against Boehm GC (gray)
     collectors-{throughput-latency,memory,pauses}    every zgc collector and build mode
 
-The look is defined by pyrlyn_style.py in this directory (shared by all Pyrlyn benchmark
-repositories). PNG export needs Chrome/Chromium, rsvg-convert, resvg or cairosvg; without one only the
-SVG is written.
+The look comes from the shared pyrlyn-charts library (https://github.com/pyrlyn/benchcharts, Python
+standard library only); install it with `python3 -m pip install -r docs/benchmarks/charts/requirements.txt`.
+PNG export needs Chrome/Chromium, rsvg-convert, resvg or cairosvg; without one only the SVG is written.
 """
 import json
 import os
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from pyrlyn_style import BASE, KEY, OURS, Bar, Chart, Group, MatrixPanel, Panel, save_png, time_unit  # noqa: E402
+try:
+    from pyrlyn_charts import BASE, KEY, OURS, Bar, Chart, Group, MatrixPanel, Panel, save_png, time_unit
+except ImportError:  # pragma: no cover
+    sys.exit("pyrlyn-charts is not installed: python3 -m pip install -r docs/benchmarks/charts/requirements.txt")
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CASES = ["alloc_throughput", "short_lived", "cyclic_garbage", "live_heap_churn", "big_live_churn",
