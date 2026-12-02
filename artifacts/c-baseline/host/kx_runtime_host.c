@@ -1,7 +1,7 @@
 /* Host stubs for symbols declared "provided by the runtime" in kxgc.h.
  * Used only to compile/run the original C collectors and C benches/tests
  * standalone. This file is NOT part of the GC and does not modify any collector.
- * Clock matches KotlinX runtime.c on macOS (clock_gettime_nsec_np CLOCK_UPTIME_RAW)
+ * Clock matches ZKotlin runtime.c on macOS (clock_gettime_nsec_np CLOCK_UPTIME_RAW)
  * and uses CLOCK_MONOTONIC on Linux. Pause-percentile bookkeeping matches
  * runtime.c so KX_GC_STATS=1 output is comparable. */
 #if defined(__APPLE__)
@@ -21,7 +21,7 @@ int rt_relo_owner;
 
 int64_t rt_nanos(void) {
 #if defined(__APPLE__)
-    /* Same clock as KotlinX compiler/runtime/runtime.c. */
+    /* Same clock as ZKotlin compiler/runtime/runtime.c. */
     uint64_t nsec = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
     if (nsec == 0) abort();
     return (int64_t)nsec;

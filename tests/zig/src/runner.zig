@@ -89,8 +89,8 @@ fn repoRoot() []const u8 {
     var dir: []const u8 = p.gpa.dupe(u8, std.mem.sliceTo(@as([*:0]u8, @ptrCast(cwd)), 0)) catch @panic("oom");
     while (true) {
         if (p.exists(p.fmt("{s}/compiler/gc/kxgc.h", .{dir}))) return dir;
-        const slash = std.mem.lastIndexOfScalar(u8, dir, '/') orelse @panic("not inside the KotlinX repository");
-        if (slash == 0) @panic("not inside the KotlinX repository");
+        const slash = std.mem.lastIndexOfScalar(u8, dir, '/') orelse @panic("not inside the ZKotlin repository");
+        if (slash == 0) @panic("not inside the ZKotlin repository");
         dir = dir[0..slash];
     }
 }
