@@ -18,6 +18,10 @@ node scripts/wasm/run.mjs zig-out/bin/gc-test-incremental.wasm
 
 `tests/zig/` remains the historical harness that links **C** collectors.
 
+`epoch_c_address_space.c` is the one test here that drives the **C** epoch collector: it includes `epoch/gc.c`
+and registers page addresses above 2^47 (Linux aarch64 maps user memory up to 2^48), a regression test for the
+page bitmap that once covered only 47 bits. `zig build test` builds and runs it (not for wasm).
+
 `compact` is tested by `compact.zig` instead of `suite.zig` (it keeps no statistics). Allocation
 modes (`-Dleakcheck`, `-Dpool`, `-Dplain-malloc`) are exercised by `zig build test` with those
 flags. `runtime_host_link.zig` plus `runtime_host_stub.c` link one `gc-libs` archive to prove
