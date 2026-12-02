@@ -1,3 +1,5 @@
+min_version = "2026.11.14"
+
 [tools]
 # bdwgc (Boehm GC) for the benchmark-only --gc=boehm baseline (bench/gc/gcdir.sh).
 "conda:bdw-gc" = "8.2.12"
