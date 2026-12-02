@@ -1,310 +1,575 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1152" height="1310" viewBox="0 0 1152 1310" font-family="Helvetica, Arial, sans-serif">
-<rect width="1152" height="1310" fill="#ffffff"/>
-<text x="16" y="26" font-size="17" font-weight="bold" fill="#111">Throughput and allocation latency: zgc collectors and modes compared</text>
-<text x="16" y="46" font-size="11.5" fill="#555">Lima VM zjit-bench (Ubuntu 26.04 aarch64, vz, 2 vCPU, 4 GiB); medians of timed runs; lower is better</text>
-<rect x="16" y="58" width="12" height="10" fill="#2563eb"/><text x="32" y="67" font-size="11" fill="#333">time / latency</text>
-<rect x="16" y="86" width="550" height="288" fill="#f8fafc" stroke="#e2e8f0"/>
-<text x="24" y="103" font-size="12.5" font-weight="bold" fill="#111">alloc_throughput</text><text x="558" y="103" font-size="11" fill="#777" text-anchor="end">ms</text>
-<text x="160" y="120.5" font-size="11" text-anchor="end" fill="#222">c-perceus</text>
-<rect x="166" y="112" width="300.3" height="8" fill="#2563eb"/><text x="469.3" y="120" font-size="9" fill="#333">80.56</text>
-<text x="160" y="134.5" font-size="11" text-anchor="end" fill="#222">c-incremental</text>
-<rect x="166" y="126" width="302.6" height="8" fill="#2563eb"/><text x="471.6" y="134" font-size="9" fill="#333">81.18</text>
-<text x="160" y="148.5" font-size="11" text-anchor="end" fill="#222">c-rc</text>
-<rect x="166" y="140" width="296.2" height="8" fill="#2563eb"/><text x="465.2" y="148" font-size="9" fill="#333">79.46</text>
-<text x="160" y="162.5" font-size="11" text-anchor="end" fill="#222">zig-rc</text>
-<rect x="166" y="154" width="328.1" height="8" fill="#2563eb"/><text x="497.1" y="162" font-size="9" fill="#333">88.01</text>
-<text x="160" y="176.5" font-size="11" text-anchor="end" fill="#222">zig-perceus</text>
-<rect x="166" y="168" width="330.0" height="8" fill="#2563eb"/><text x="499.0" y="176" font-size="9" fill="#333">88.53</text>
-<text x="160" y="190.5" font-size="11" text-anchor="end" fill="#222">zig-incremental</text>
-<rect x="166" y="182" width="321.2" height="8" fill="#2563eb"/><text x="490.2" y="190" font-size="9" fill="#333">86.17</text>
-<text x="160" y="204.5" font-size="11" text-anchor="end" fill="#222">zig-epoch</text>
-<rect x="166" y="196" width="324.6" height="8" fill="#2563eb"/><text x="493.6" y="204" font-size="9" fill="#333">87.08</text>
-<text x="160" y="218.5" font-size="11" text-anchor="end" fill="#222">zig-compact</text>
-<rect x="166" y="210" width="323.2" height="8" fill="#2563eb"/><text x="492.2" y="218" font-size="9" fill="#333">86.70</text>
-<text x="160" y="232.5" font-size="11" text-anchor="end" fill="#222">zig-rc-pool</text>
-<rect x="166" y="224" width="148.5" height="8" fill="#2563eb"/><text x="317.5" y="232" font-size="9" fill="#333">39.83</text>
-<text x="160" y="246.5" font-size="11" text-anchor="end" fill="#222">zig-perceus-pool</text>
-<rect x="166" y="238" width="144.8" height="8" fill="#2563eb"/><text x="313.8" y="246" font-size="9" fill="#333">38.84</text>
-<text x="160" y="260.5" font-size="11" text-anchor="end" fill="#222">zig-incremental-pool</text>
-<rect x="166" y="252" width="144.7" height="8" fill="#2563eb"/><text x="313.7" y="260" font-size="9" fill="#333">38.81</text>
-<text x="160" y="274.5" font-size="11" text-anchor="end" fill="#222">zig-epoch-pool</text>
-<rect x="166" y="266" width="322.7" height="8" fill="#2563eb"/><text x="491.7" y="274" font-size="9" fill="#333">86.57</text>
-<text x="160" y="288.5" font-size="11" text-anchor="end" fill="#222">zig-compact-pool</text>
-<rect x="166" y="280" width="145.2" height="8" fill="#2563eb"/><text x="314.2" y="288" font-size="9" fill="#333">38.94</text>
-<text x="160" y="302.5" font-size="11" text-anchor="end" fill="#222">zig-rc-plain-malloc</text>
-<rect x="166" y="294" width="320.6" height="8" fill="#2563eb"/><text x="489.6" y="302" font-size="9" fill="#333">86.00</text>
-<text x="160" y="316.5" font-size="11" text-anchor="end" fill="#222">zig-perceus-plain-malloc</text>
-<rect x="166" y="308" width="322.3" height="8" fill="#2563eb"/><text x="491.3" y="316" font-size="9" fill="#333">86.47</text>
-<text x="160" y="330.5" font-size="11" text-anchor="end" fill="#222">zig-incremental-plain-malloc</text>
-<rect x="166" y="322" width="325.0" height="8" fill="#2563eb"/><text x="494.0" y="330" font-size="9" fill="#333">87.20</text>
-<text x="160" y="344.5" font-size="11" text-anchor="end" fill="#222">zig-epoch-plain-malloc</text>
-<rect x="166" y="336" width="323.2" height="8" fill="#2563eb"/><text x="492.2" y="344" font-size="9" fill="#333">86.71</text>
-<text x="160" y="358.5" font-size="11" text-anchor="end" fill="#222">zig-compact-plain-malloc</text>
-<rect x="166" y="350" width="325.4" height="8" fill="#2563eb"/><text x="494.4" y="358" font-size="9" fill="#333">87.30</text>
-<rect x="586" y="86" width="550" height="288" fill="#f8fafc" stroke="#e2e8f0"/>
-<text x="594" y="103" font-size="12.5" font-weight="bold" fill="#111">short_lived</text><text x="1128" y="103" font-size="11" fill="#777" text-anchor="end">ms</text>
-<text x="730" y="120.5" font-size="11" text-anchor="end" fill="#222">c-perceus</text>
-<rect x="736" y="112" width="304.3" height="8" fill="#2563eb"/><text x="1043.3" y="120" font-size="9" fill="#333">196.7</text>
-<text x="730" y="134.5" font-size="11" text-anchor="end" fill="#222">c-incremental</text>
-<rect x="736" y="126" width="303.1" height="8" fill="#2563eb"/><text x="1042.1" y="134" font-size="9" fill="#333">196.0</text>
-<text x="730" y="148.5" font-size="11" text-anchor="end" fill="#222">c-rc</text>
-<rect x="736" y="140" width="306.3" height="8" fill="#2563eb"/><text x="1045.3" y="148" font-size="9" fill="#333">198.0</text>
-<text x="730" y="162.5" font-size="11" text-anchor="end" fill="#222">zig-rc</text>
-<rect x="736" y="154" width="322.1" height="8" fill="#2563eb"/><text x="1061.1" y="162" font-size="9" fill="#333">208.2</text>
-<text x="730" y="176.5" font-size="11" text-anchor="end" fill="#222">zig-perceus</text>
-<rect x="736" y="168" width="330.0" height="8" fill="#2563eb"/><text x="1069.0" y="176" font-size="9" fill="#333">213.3</text>
-<text x="730" y="190.5" font-size="11" text-anchor="end" fill="#222">zig-incremental</text>
-<rect x="736" y="182" width="317.0" height="8" fill="#2563eb"/><text x="1056.0" y="190" font-size="9" fill="#333">204.9</text>
-<text x="730" y="204.5" font-size="11" text-anchor="end" fill="#222">zig-epoch</text>
-<rect x="736" y="196" width="327.9" height="8" fill="#2563eb"/><text x="1066.9" y="204" font-size="9" fill="#333">212.0</text>
-<text x="730" y="218.5" font-size="11" text-anchor="end" fill="#222">zig-compact</text>
-<rect x="736" y="210" width="324.5" height="8" fill="#2563eb"/><text x="1063.5" y="218" font-size="9" fill="#333">209.7</text>
-<text x="730" y="232.5" font-size="11" text-anchor="end" fill="#222">zig-rc-pool</text>
-<rect x="736" y="224" width="109.5" height="8" fill="#2563eb"/><text x="848.5" y="232" font-size="9" fill="#333">70.79</text>
-<text x="730" y="246.5" font-size="11" text-anchor="end" fill="#222">zig-perceus-pool</text>
-<rect x="736" y="238" width="108.9" height="8" fill="#2563eb"/><text x="847.9" y="246" font-size="9" fill="#333">70.37</text>
-<text x="730" y="260.5" font-size="11" text-anchor="end" fill="#222">zig-incremental-pool</text>
-<rect x="736" y="252" width="109.1" height="8" fill="#2563eb"/><text x="848.1" y="260" font-size="9" fill="#333">70.54</text>
-<text x="730" y="274.5" font-size="11" text-anchor="end" fill="#222">zig-epoch-pool</text>
-<rect x="736" y="266" width="324.0" height="8" fill="#2563eb"/><text x="1063.0" y="274" font-size="9" fill="#333">209.5</text>
-<text x="730" y="288.5" font-size="11" text-anchor="end" fill="#222">zig-compact-pool</text>
-<rect x="736" y="280" width="110.2" height="8" fill="#2563eb"/><text x="849.2" y="288" font-size="9" fill="#333">71.20</text>
-<text x="730" y="302.5" font-size="11" text-anchor="end" fill="#222">zig-rc-plain-malloc</text>
-<rect x="736" y="294" width="329.6" height="8" fill="#2563eb"/><text x="1068.6" y="302" font-size="9" fill="#333">213.0</text>
-<text x="730" y="316.5" font-size="11" text-anchor="end" fill="#222">zig-perceus-plain-malloc</text>
-<rect x="736" y="308" width="320.7" height="8" fill="#2563eb"/><text x="1059.7" y="316" font-size="9" fill="#333">207.3</text>
-<text x="730" y="330.5" font-size="11" text-anchor="end" fill="#222">zig-incremental-plain-malloc</text>
-<rect x="736" y="322" width="324.6" height="8" fill="#2563eb"/><text x="1063.6" y="330" font-size="9" fill="#333">209.8</text>
-<text x="730" y="344.5" font-size="11" text-anchor="end" fill="#222">zig-epoch-plain-malloc</text>
-<rect x="736" y="336" width="326.7" height="8" fill="#2563eb"/><text x="1065.7" y="344" font-size="9" fill="#333">211.2</text>
-<text x="730" y="358.5" font-size="11" text-anchor="end" fill="#222">zig-compact-plain-malloc</text>
-<rect x="736" y="350" width="328.8" height="8" fill="#2563eb"/><text x="1067.8" y="358" font-size="9" fill="#333">212.6</text>
-<rect x="16" y="388" width="550" height="288" fill="#f8fafc" stroke="#e2e8f0"/>
-<text x="24" y="405" font-size="12.5" font-weight="bold" fill="#111">cyclic_garbage</text><text x="558" y="405" font-size="11" fill="#777" text-anchor="end">ms</text>
-<text x="160" y="422.5" font-size="11" text-anchor="end" fill="#222">c-perceus</text>
-<rect x="166" y="414" width="101.5" height="8" fill="#2563eb"/><text x="270.5" y="422" font-size="9" fill="#333">56.91</text>
-<text x="160" y="436.5" font-size="11" text-anchor="end" fill="#222">c-incremental</text>
-<rect x="166" y="428" width="115.4" height="8" fill="#2563eb"/><text x="284.4" y="436" font-size="9" fill="#333">64.68</text>
-<text x="160" y="450.5" font-size="11" text-anchor="end" fill="#222">c-rc</text>
-<rect x="166" y="442" width="22.9" height="8" fill="#2563eb"/><text x="191.9" y="450" font-size="9" fill="#333">12.84</text>
-<text x="160" y="464.5" font-size="11" text-anchor="end" fill="#222">zig-rc</text>
-<rect x="166" y="456" width="48.1" height="8" fill="#2563eb"/><text x="217.1" y="464" font-size="9" fill="#333">26.94</text>
-<text x="160" y="478.5" font-size="11" text-anchor="end" fill="#222">zig-perceus</text>
-<rect x="166" y="470" width="93.3" height="8" fill="#2563eb"/><text x="262.3" y="478" font-size="9" fill="#333">52.32</text>
-<text x="160" y="492.5" font-size="11" text-anchor="end" fill="#222">zig-incremental</text>
-<rect x="166" y="484" width="172.8" height="8" fill="#2563eb"/><text x="341.8" y="492" font-size="9" fill="#333">96.89</text>
-<text x="160" y="506.5" font-size="11" text-anchor="end" fill="#222">zig-epoch</text>
-<rect x="166" y="498" width="302.5" height="8" fill="#2563eb"/><text x="471.5" y="506" font-size="9" fill="#333">169.6</text>
-<text x="160" y="520.5" font-size="11" text-anchor="end" fill="#222">zig-compact</text>
-<rect x="166" y="512" width="57.5" height="8" fill="#2563eb"/><text x="226.5" y="520" font-size="9" fill="#333">32.26</text>
-<text x="160" y="534.5" font-size="11" text-anchor="end" fill="#222">zig-rc-pool</text>
-<rect x="166" y="526" width="48.5" height="8" fill="#2563eb"/><text x="217.5" y="534" font-size="9" fill="#333">27.21</text>
-<text x="160" y="548.5" font-size="11" text-anchor="end" fill="#222">zig-perceus-pool</text>
-<rect x="166" y="540" width="95.2" height="8" fill="#2563eb"/><text x="264.2" y="548" font-size="9" fill="#333">53.35</text>
-<text x="160" y="562.5" font-size="11" text-anchor="end" fill="#222">zig-incremental-pool</text>
-<rect x="166" y="554" width="174.0" height="8" fill="#2563eb"/><text x="343.0" y="562" font-size="9" fill="#333">97.55</text>
-<text x="160" y="576.5" font-size="11" text-anchor="end" fill="#222">zig-epoch-pool</text>
-<rect x="166" y="568" width="314.3" height="8" fill="#2563eb"/><text x="483.3" y="576" font-size="9" fill="#333">176.2</text>
-<text x="160" y="590.5" font-size="11" text-anchor="end" fill="#222">zig-compact-pool</text>
-<rect x="166" y="582" width="57.9" height="8" fill="#2563eb"/><text x="226.9" y="590" font-size="9" fill="#333">32.47</text>
-<text x="160" y="604.5" font-size="11" text-anchor="end" fill="#222">zig-rc-plain-malloc</text>
-<rect x="166" y="596" width="91.9" height="8" fill="#2563eb"/><text x="260.9" y="604" font-size="9" fill="#333">51.51</text>
-<text x="160" y="618.5" font-size="11" text-anchor="end" fill="#222">zig-perceus-plain-malloc</text>
-<rect x="166" y="610" width="220.4" height="8" fill="#2563eb"/><text x="389.4" y="618" font-size="9" fill="#333">123.6</text>
-<text x="160" y="632.5" font-size="11" text-anchor="end" fill="#222">zig-incremental-plain-malloc</text>
-<rect x="166" y="624" width="302.5" height="8" fill="#2563eb"/><text x="471.5" y="632" font-size="9" fill="#333">169.6</text>
-<text x="160" y="646.5" font-size="11" text-anchor="end" fill="#222">zig-epoch-plain-malloc</text>
-<rect x="166" y="638" width="330.0" height="8" fill="#2563eb"/><text x="499.0" y="646" font-size="9" fill="#333">185.0</text>
-<text x="160" y="660.5" font-size="11" text-anchor="end" fill="#222">zig-compact-plain-malloc</text>
-<rect x="166" y="652" width="181.0" height="8" fill="#2563eb"/><text x="350.0" y="660" font-size="9" fill="#333">101.5</text>
-<rect x="586" y="388" width="550" height="288" fill="#f8fafc" stroke="#e2e8f0"/>
-<text x="594" y="405" font-size="12.5" font-weight="bold" fill="#111">live_heap_churn</text><text x="1128" y="405" font-size="11" fill="#777" text-anchor="end">ms</text>
-<text x="730" y="422.5" font-size="11" text-anchor="end" fill="#222">c-perceus</text>
-<rect x="736" y="414" width="142.8" height="8" fill="#2563eb"/><text x="881.8" y="422" font-size="9" fill="#333">166.2</text>
-<text x="730" y="436.5" font-size="11" text-anchor="end" fill="#222">c-incremental</text>
-<rect x="736" y="428" width="146.8" height="8" fill="#2563eb"/><text x="885.8" y="436" font-size="9" fill="#333">170.9</text>
-<text x="730" y="450.5" font-size="11" text-anchor="end" fill="#222">c-rc</text>
-<rect x="736" y="442" width="23.4" height="8" fill="#2563eb"/><text x="762.4" y="450" font-size="9" fill="#333">27.23</text>
-<text x="730" y="464.5" font-size="11" text-anchor="end" fill="#222">zig-rc</text>
-<rect x="736" y="456" width="45.1" height="8" fill="#2563eb"/><text x="784.1" y="464" font-size="9" fill="#333">52.56</text>
-<text x="730" y="478.5" font-size="11" text-anchor="end" fill="#222">zig-perceus</text>
-<rect x="736" y="470" width="85.7" height="8" fill="#2563eb"/><text x="824.7" y="478" font-size="9" fill="#333">99.78</text>
-<text x="730" y="492.5" font-size="11" text-anchor="end" fill="#222">zig-incremental</text>
-<rect x="736" y="484" width="136.5" height="8" fill="#2563eb"/><text x="875.5" y="492" font-size="9" fill="#333">158.8</text>
-<text x="730" y="506.5" font-size="11" text-anchor="end" fill="#222">zig-epoch</text>
-<rect x="736" y="498" width="190.5" height="8" fill="#2563eb"/><text x="929.5" y="506" font-size="9" fill="#333">221.8</text>
-<text x="730" y="520.5" font-size="11" text-anchor="end" fill="#222">zig-compact</text>
-<rect x="736" y="512" width="154.7" height="8" fill="#2563eb"/><text x="893.7" y="520" font-size="9" fill="#333">180.1</text>
-<text x="730" y="534.5" font-size="11" text-anchor="end" fill="#222">zig-rc-pool</text>
-<rect x="736" y="526" width="41.9" height="8" fill="#2563eb"/><text x="780.9" y="534" font-size="9" fill="#333">48.81</text>
-<text x="730" y="548.5" font-size="11" text-anchor="end" fill="#222">zig-perceus-pool</text>
-<rect x="736" y="540" width="85.3" height="8" fill="#2563eb"/><text x="824.3" y="548" font-size="9" fill="#333">99.32</text>
-<text x="730" y="562.5" font-size="11" text-anchor="end" fill="#222">zig-incremental-pool</text>
-<rect x="736" y="554" width="143.6" height="8" fill="#2563eb"/><text x="882.6" y="562" font-size="9" fill="#333">167.1</text>
-<text x="730" y="576.5" font-size="11" text-anchor="end" fill="#222">zig-epoch-pool</text>
-<rect x="736" y="568" width="247.1" height="8" fill="#2563eb"/><text x="986.1" y="576" font-size="9" fill="#333">287.7</text>
-<text x="730" y="590.5" font-size="11" text-anchor="end" fill="#222">zig-compact-pool</text>
-<rect x="736" y="582" width="182.7" height="8" fill="#2563eb"/><text x="921.7" y="590" font-size="9" fill="#333">212.7</text>
-<text x="730" y="604.5" font-size="11" text-anchor="end" fill="#222">zig-rc-plain-malloc</text>
-<rect x="736" y="596" width="61.8" height="8" fill="#2563eb"/><text x="800.8" y="604" font-size="9" fill="#333">71.97</text>
-<text x="730" y="618.5" font-size="11" text-anchor="end" fill="#222">zig-perceus-plain-malloc</text>
-<rect x="736" y="610" width="244.7" height="8" fill="#2563eb"/><text x="983.7" y="618" font-size="9" fill="#333">284.9</text>
-<text x="730" y="632.5" font-size="11" text-anchor="end" fill="#222">zig-incremental-plain-malloc</text>
-<rect x="736" y="624" width="330.0" height="8" fill="#2563eb"/><text x="1069.0" y="632" font-size="9" fill="#333">384.1</text>
-<text x="730" y="646.5" font-size="11" text-anchor="end" fill="#222">zig-epoch-plain-malloc</text>
-<rect x="736" y="638" width="183.9" height="8" fill="#2563eb"/><text x="922.9" y="646" font-size="9" fill="#333">214.0</text>
-<text x="730" y="660.5" font-size="11" text-anchor="end" fill="#222">zig-compact-plain-malloc</text>
-<rect x="736" y="652" width="272.6" height="8" fill="#2563eb"/><text x="1011.6" y="660" font-size="9" fill="#333">317.4</text>
-<rect x="16" y="690" width="550" height="288" fill="#f8fafc" stroke="#e2e8f0"/>
-<text x="24" y="707" font-size="12.5" font-weight="bold" fill="#111">big_live_churn</text><text x="558" y="707" font-size="11" fill="#777" text-anchor="end">ms</text>
-<text x="160" y="724.5" font-size="11" text-anchor="end" fill="#222">c-perceus</text>
-<rect x="166" y="716" width="46.8" height="8" fill="#2563eb"/><text x="215.8" y="724" font-size="9" fill="#333">336.2</text>
-<text x="160" y="738.5" font-size="11" text-anchor="end" fill="#222">c-incremental</text>
-<rect x="166" y="730" width="46.2" height="8" fill="#2563eb"/><text x="215.2" y="738" font-size="9" fill="#333">331.7</text>
-<text x="160" y="752.5" font-size="11" text-anchor="end" fill="#222">c-rc</text>
-<rect x="166" y="744" width="9.1" height="8" fill="#2563eb"/><text x="178.1" y="752" font-size="9" fill="#333">65.46</text>
-<text x="160" y="766.5" font-size="11" text-anchor="end" fill="#222">zig-rc</text>
-<rect x="166" y="758" width="14.7" height="8" fill="#2563eb"/><text x="183.7" y="766" font-size="9" fill="#333">105.4</text>
-<text x="160" y="780.5" font-size="11" text-anchor="end" fill="#222">zig-perceus</text>
-<rect x="166" y="772" width="35.4" height="8" fill="#2563eb"/><text x="204.4" y="780" font-size="9" fill="#333">254.2</text>
-<text x="160" y="794.5" font-size="11" text-anchor="end" fill="#222">zig-incremental</text>
-<rect x="166" y="786" width="44.6" height="8" fill="#2563eb"/><text x="213.6" y="794" font-size="9" fill="#333">320.5</text>
-<text x="160" y="808.5" font-size="11" text-anchor="end" fill="#222">zig-epoch</text>
-<rect x="166" y="800" width="37.4" height="8" fill="#2563eb"/><text x="206.4" y="808" font-size="9" fill="#333">269.0</text>
-<text x="160" y="822.5" font-size="11" text-anchor="end" fill="#222">zig-compact</text>
-<rect x="166" y="814" width="286.9" height="8" fill="#2563eb"/><text x="455.9" y="822" font-size="9" fill="#333">2,062</text>
-<text x="160" y="836.5" font-size="11" text-anchor="end" fill="#222">zig-rc-pool</text>
-<rect x="166" y="828" width="12.8" height="8" fill="#2563eb"/><text x="181.8" y="836" font-size="9" fill="#333">91.66</text>
-<text x="160" y="850.5" font-size="11" text-anchor="end" fill="#222">zig-perceus-pool</text>
-<rect x="166" y="842" width="29.8" height="8" fill="#2563eb"/><text x="198.8" y="850" font-size="9" fill="#333">214.0</text>
-<text x="160" y="864.5" font-size="11" text-anchor="end" fill="#222">zig-incremental-pool</text>
-<rect x="166" y="856" width="44.6" height="8" fill="#2563eb"/><text x="213.6" y="864" font-size="9" fill="#333">320.3</text>
-<text x="160" y="878.5" font-size="11" text-anchor="end" fill="#222">zig-epoch-pool</text>
-<rect x="166" y="870" width="35.5" height="8" fill="#2563eb"/><text x="204.5" y="878" font-size="9" fill="#333">254.9</text>
-<text x="160" y="892.5" font-size="11" text-anchor="end" fill="#222">zig-compact-pool</text>
-<rect x="166" y="884" width="290.1" height="8" fill="#2563eb"/><text x="459.1" y="892" font-size="9" fill="#333">2,085</text>
-<text x="160" y="906.5" font-size="11" text-anchor="end" fill="#222">zig-rc-plain-malloc</text>
-<rect x="166" y="898" width="20.1" height="8" fill="#2563eb"/><text x="189.1" y="906" font-size="9" fill="#333">144.1</text>
-<text x="160" y="920.5" font-size="11" text-anchor="end" fill="#222">zig-perceus-plain-malloc</text>
-<rect x="166" y="912" width="60.6" height="8" fill="#2563eb"/><text x="229.6" y="920" font-size="9" fill="#333">435.8</text>
-<text x="160" y="934.5" font-size="11" text-anchor="end" fill="#222">zig-incremental-plain-malloc</text>
-<rect x="166" y="926" width="88.4" height="8" fill="#2563eb"/><text x="257.4" y="934" font-size="9" fill="#333">635.0</text>
-<text x="160" y="948.5" font-size="11" text-anchor="end" fill="#222">zig-epoch-plain-malloc</text>
-<rect x="166" y="940" width="37.0" height="8" fill="#2563eb"/><text x="206.0" y="948" font-size="9" fill="#333">265.8</text>
-<text x="160" y="962.5" font-size="11" text-anchor="end" fill="#222">zig-compact-plain-malloc</text>
-<rect x="166" y="954" width="330.0" height="8" fill="#2563eb"/><text x="499.0" y="962" font-size="9" fill="#333">2,371</text>
-<rect x="586" y="690" width="550" height="288" fill="#f8fafc" stroke="#e2e8f0"/>
-<text x="594" y="707" font-size="12.5" font-weight="bold" fill="#111">huge_live_churn</text><text x="1128" y="707" font-size="11" fill="#777" text-anchor="end">ms</text>
-<text x="730" y="724.5" font-size="11" text-anchor="end" fill="#222">c-perceus</text>
-<rect x="736" y="716" width="12.1" height="8" fill="#2563eb"/><text x="751.1" y="724" font-size="9" fill="#333">753.6</text>
-<text x="730" y="738.5" font-size="11" text-anchor="end" fill="#222">c-incremental</text>
-<rect x="736" y="730" width="12.6" height="8" fill="#2563eb"/><text x="751.6" y="738" font-size="9" fill="#333">779.7</text>
-<text x="730" y="752.5" font-size="11" text-anchor="end" fill="#222">c-rc</text>
-<rect x="736" y="744" width="2.0" height="8" fill="#2563eb"/><text x="741.0" y="752" font-size="9" fill="#333">125.3</text>
-<text x="730" y="766.5" font-size="11" text-anchor="end" fill="#222">zig-rc</text>
-<rect x="736" y="758" width="3.4" height="8" fill="#2563eb"/><text x="742.4" y="766" font-size="9" fill="#333">212.4</text>
-<text x="730" y="780.5" font-size="11" text-anchor="end" fill="#222">zig-perceus</text>
-<rect x="736" y="772" width="10.2" height="8" fill="#2563eb"/><text x="749.2" y="780" font-size="9" fill="#333">632.3</text>
-<text x="730" y="794.5" font-size="11" text-anchor="end" fill="#222">zig-incremental</text>
-<rect x="736" y="786" width="16.7" height="8" fill="#2563eb"/><text x="755.7" y="794" font-size="9" fill="#333">1,037</text>
-<text x="730" y="808.5" font-size="11" text-anchor="end" fill="#222">zig-epoch</text>
-<rect x="736" y="800" width="7.2" height="8" fill="#2563eb"/><text x="746.2" y="808" font-size="9" fill="#333">445.5</text>
-<text x="730" y="822.5" font-size="11" text-anchor="end" fill="#222">zig-compact</text>
-<rect x="736" y="814" width="282.4" height="8" fill="#2563eb"/><text x="1021.4" y="822" font-size="9" fill="#333">17,521</text>
-<text x="730" y="836.5" font-size="11" text-anchor="end" fill="#222">zig-rc-pool</text>
-<rect x="736" y="828" width="3.7" height="8" fill="#2563eb"/><text x="742.7" y="836" font-size="9" fill="#333">231.0</text>
-<text x="730" y="850.5" font-size="11" text-anchor="end" fill="#222">zig-perceus-pool</text>
-<rect x="736" y="842" width="9.6" height="8" fill="#2563eb"/><text x="748.6" y="850" font-size="9" fill="#333">596.9</text>
-<text x="730" y="864.5" font-size="11" text-anchor="end" fill="#222">zig-incremental-pool</text>
-<rect x="736" y="856" width="16.6" height="8" fill="#2563eb"/><text x="755.6" y="864" font-size="9" fill="#333">1,028</text>
-<text x="730" y="878.5" font-size="11" text-anchor="end" fill="#222">zig-epoch-pool</text>
-<rect x="736" y="870" width="7.4" height="8" fill="#2563eb"/><text x="746.4" y="878" font-size="9" fill="#333">458.9</text>
-<text x="730" y="892.5" font-size="11" text-anchor="end" fill="#222">zig-compact-pool</text>
-<rect x="736" y="884" width="278.7" height="8" fill="#2563eb"/><text x="1017.7" y="892" font-size="9" fill="#333">17,293</text>
-<text x="730" y="906.5" font-size="11" text-anchor="end" fill="#222">zig-rc-plain-malloc</text>
-<rect x="736" y="898" width="4.9" height="8" fill="#2563eb"/><text x="743.9" y="906" font-size="9" fill="#333">303.7</text>
-<text x="730" y="920.5" font-size="11" text-anchor="end" fill="#222">zig-perceus-plain-malloc</text>
-<rect x="736" y="912" width="18.5" height="8" fill="#2563eb"/><text x="757.5" y="920" font-size="9" fill="#333">1,149</text>
-<text x="730" y="934.5" font-size="11" text-anchor="end" fill="#222">zig-incremental-plain-malloc</text>
-<rect x="736" y="926" width="26.8" height="8" fill="#2563eb"/><text x="765.8" y="934" font-size="9" fill="#333">1,661</text>
-<text x="730" y="948.5" font-size="11" text-anchor="end" fill="#222">zig-epoch-plain-malloc</text>
-<rect x="736" y="940" width="7.5" height="8" fill="#2563eb"/><text x="746.5" y="948" font-size="9" fill="#333">466.9</text>
-<text x="730" y="962.5" font-size="11" text-anchor="end" fill="#222">zig-compact-plain-malloc</text>
-<rect x="736" y="954" width="330.0" height="8" fill="#2563eb"/><text x="1069.0" y="962" font-size="9" fill="#333">20,477</text>
-<rect x="16" y="992" width="550" height="288" fill="#f8fafc" stroke="#e2e8f0"/>
-<text x="24" y="1009" font-size="12.5" font-weight="bold" fill="#111">ops.c alloc_drop (allocation latency)</text><text x="558" y="1009" font-size="11" fill="#777" text-anchor="end">ns/op</text>
-<text x="160" y="1026.5" font-size="11" text-anchor="end" fill="#222">c-perceus</text>
-<rect x="166" y="1018" width="215.9" height="8" fill="#2563eb"/><text x="384.9" y="1026" font-size="9" fill="#333">9.29</text>
-<text x="160" y="1040.5" font-size="11" text-anchor="end" fill="#222">c-incremental</text>
-<rect x="166" y="1032" width="216.1" height="8" fill="#2563eb"/><text x="385.1" y="1040" font-size="9" fill="#333">9.30</text>
-<text x="160" y="1054.5" font-size="11" text-anchor="end" fill="#222">c-rc</text>
-<rect x="166" y="1046" width="131.3" height="8" fill="#2563eb"/><text x="300.3" y="1054" font-size="9" fill="#333">5.65</text>
-<text x="160" y="1068.5" font-size="11" text-anchor="end" fill="#222">zig-rc</text>
-<rect x="166" y="1060" width="114.1" height="8" fill="#2563eb"/><text x="283.1" y="1068" font-size="9" fill="#333">4.91</text>
-<text x="160" y="1082.5" font-size="11" text-anchor="end" fill="#222">zig-perceus</text>
-<rect x="166" y="1074" width="111.1" height="8" fill="#2563eb"/><text x="280.1" y="1082" font-size="9" fill="#333">4.78</text>
-<text x="160" y="1096.5" font-size="11" text-anchor="end" fill="#222">zig-incremental</text>
-<rect x="166" y="1088" width="110.2" height="8" fill="#2563eb"/><text x="279.2" y="1096" font-size="9" fill="#333">4.74</text>
-<text x="160" y="1110.5" font-size="11" text-anchor="end" fill="#222">zig-epoch</text>
-<rect x="166" y="1102" width="319.1" height="8" fill="#2563eb"/><text x="488.1" y="1110" font-size="9" fill="#333">13.73</text>
-<text x="160" y="1124.5" font-size="11" text-anchor="end" fill="#222">zig-compact</text>
-<rect x="166" y="1116" width="113.9" height="8" fill="#2563eb"/><text x="282.9" y="1124" font-size="9" fill="#333">4.90</text>
-<text x="160" y="1138.5" font-size="11" text-anchor="end" fill="#222">zig-rc-pool</text>
-<rect x="166" y="1130" width="110.6" height="8" fill="#2563eb"/><text x="279.6" y="1138" font-size="9" fill="#333">4.76</text>
-<text x="160" y="1152.5" font-size="11" text-anchor="end" fill="#222">zig-perceus-pool</text>
-<rect x="166" y="1144" width="111.3" height="8" fill="#2563eb"/><text x="280.3" y="1152" font-size="9" fill="#333">4.79</text>
-<text x="160" y="1166.5" font-size="11" text-anchor="end" fill="#222">zig-incremental-pool</text>
-<rect x="166" y="1158" width="110.9" height="8" fill="#2563eb"/><text x="279.9" y="1166" font-size="9" fill="#333">4.77</text>
-<text x="160" y="1180.5" font-size="11" text-anchor="end" fill="#222">zig-epoch-pool</text>
-<rect x="166" y="1172" width="318.4" height="8" fill="#2563eb"/><text x="487.4" y="1180" font-size="9" fill="#333">13.70</text>
-<text x="160" y="1194.5" font-size="11" text-anchor="end" fill="#222">zig-compact-pool</text>
-<rect x="166" y="1186" width="109.7" height="8" fill="#2563eb"/><text x="278.7" y="1194" font-size="9" fill="#333">4.72</text>
-<text x="160" y="1208.5" font-size="11" text-anchor="end" fill="#222">zig-rc-plain-malloc</text>
-<rect x="166" y="1200" width="237.7" height="8" fill="#2563eb"/><text x="406.7" y="1208" font-size="9" fill="#333">10.23</text>
-<text x="160" y="1222.5" font-size="11" text-anchor="end" fill="#222">zig-perceus-plain-malloc</text>
-<rect x="166" y="1214" width="251.9" height="8" fill="#2563eb"/><text x="420.9" y="1222" font-size="9" fill="#333">10.84</text>
-<text x="160" y="1236.5" font-size="11" text-anchor="end" fill="#222">zig-incremental-plain-malloc</text>
-<rect x="166" y="1228" width="240.8" height="8" fill="#2563eb"/><text x="409.8" y="1236" font-size="9" fill="#333">10.36</text>
-<text x="160" y="1250.5" font-size="11" text-anchor="end" fill="#222">zig-epoch-plain-malloc</text>
-<rect x="166" y="1242" width="330.0" height="8" fill="#2563eb"/><text x="499.0" y="1250" font-size="9" fill="#333">14.20</text>
-<text x="160" y="1264.5" font-size="11" text-anchor="end" fill="#222">zig-compact-plain-malloc</text>
-<rect x="166" y="1256" width="248.2" height="8" fill="#2563eb"/><text x="417.2" y="1264" font-size="9" fill="#333">10.68</text>
-<rect x="586" y="992" width="550" height="288" fill="#f8fafc" stroke="#e2e8f0"/>
-<text x="594" y="1009" font-size="12.5" font-weight="bold" fill="#111">ops.c lru_move</text><text x="1128" y="1009" font-size="11" fill="#777" text-anchor="end">ns/op</text>
-<text x="730" y="1026.5" font-size="11" text-anchor="end" fill="#222">c-perceus</text>
-<rect x="736" y="1018" width="120.8" height="8" fill="#2563eb"/><text x="859.8" y="1026" font-size="9" fill="#333">29.04</text>
-<text x="730" y="1040.5" font-size="11" text-anchor="end" fill="#222">c-incremental</text>
-<rect x="736" y="1032" width="120.5" height="8" fill="#2563eb"/><text x="859.5" y="1040" font-size="9" fill="#333">28.97</text>
-<text x="730" y="1054.5" font-size="11" text-anchor="end" fill="#222">c-rc</text>
-<rect x="736" y="1046" width="113.9" height="8" fill="#2563eb"/><text x="852.9" y="1054" font-size="9" fill="#333">27.38</text>
-<text x="730" y="1068.5" font-size="11" text-anchor="end" fill="#222">zig-rc</text>
-<rect x="736" y="1060" width="111.1" height="8" fill="#2563eb"/><text x="850.1" y="1068" font-size="9" fill="#333">26.70</text>
-<text x="730" y="1082.5" font-size="11" text-anchor="end" fill="#222">zig-perceus</text>
-<rect x="736" y="1074" width="110.1" height="8" fill="#2563eb"/><text x="849.1" y="1082" font-size="9" fill="#333">26.47</text>
-<text x="730" y="1096.5" font-size="11" text-anchor="end" fill="#222">zig-incremental</text>
-<rect x="736" y="1088" width="107.5" height="8" fill="#2563eb"/><text x="846.5" y="1096" font-size="9" fill="#333">25.84</text>
-<text x="730" y="1110.5" font-size="11" text-anchor="end" fill="#222">zig-epoch</text>
-<rect x="736" y="1102" width="330.0" height="8" fill="#2563eb"/><text x="1069.0" y="1110" font-size="9" fill="#333">79.34</text>
-<text x="730" y="1124.5" font-size="11" text-anchor="end" fill="#222">zig-compact</text>
-<rect x="736" y="1116" width="110.3" height="8" fill="#2563eb"/><text x="849.3" y="1124" font-size="9" fill="#333">26.51</text>
-<text x="730" y="1138.5" font-size="11" text-anchor="end" fill="#222">zig-rc-pool</text>
-<rect x="736" y="1130" width="111.6" height="8" fill="#2563eb"/><text x="850.6" y="1138" font-size="9" fill="#333">26.82</text>
-<text x="730" y="1152.5" font-size="11" text-anchor="end" fill="#222">zig-perceus-pool</text>
-<rect x="736" y="1144" width="108.0" height="8" fill="#2563eb"/><text x="847.0" y="1152" font-size="9" fill="#333">25.97</text>
-<text x="730" y="1166.5" font-size="11" text-anchor="end" fill="#222">zig-incremental-pool</text>
-<rect x="736" y="1158" width="106.9" height="8" fill="#2563eb"/><text x="845.9" y="1166" font-size="9" fill="#333">25.69</text>
-<text x="730" y="1180.5" font-size="11" text-anchor="end" fill="#222">zig-epoch-pool</text>
-<rect x="736" y="1172" width="299.2" height="8" fill="#2563eb"/><text x="1038.2" y="1180" font-size="9" fill="#333">71.94</text>
-<text x="730" y="1194.5" font-size="11" text-anchor="end" fill="#222">zig-compact-pool</text>
-<rect x="736" y="1186" width="108.1" height="8" fill="#2563eb"/><text x="847.1" y="1194" font-size="9" fill="#333">25.98</text>
-<text x="730" y="1208.5" font-size="11" text-anchor="end" fill="#222">zig-rc-plain-malloc</text>
-<rect x="736" y="1200" width="113.0" height="8" fill="#2563eb"/><text x="852.0" y="1208" font-size="9" fill="#333">27.16</text>
-<text x="730" y="1222.5" font-size="11" text-anchor="end" fill="#222">zig-perceus-plain-malloc</text>
-<rect x="736" y="1214" width="109.1" height="8" fill="#2563eb"/><text x="848.1" y="1222" font-size="9" fill="#333">26.24</text>
-<text x="730" y="1236.5" font-size="11" text-anchor="end" fill="#222">zig-incremental-plain-malloc</text>
-<rect x="736" y="1228" width="109.1" height="8" fill="#2563eb"/><text x="848.1" y="1236" font-size="9" fill="#333">26.23</text>
-<text x="730" y="1250.5" font-size="11" text-anchor="end" fill="#222">zig-epoch-plain-malloc</text>
-<rect x="736" y="1242" width="303.8" height="8" fill="#2563eb"/><text x="1042.8" y="1250" font-size="9" fill="#333">73.03</text>
-<text x="730" y="1264.5" font-size="11" text-anchor="end" fill="#222">zig-compact-plain-malloc</text>
-<rect x="736" y="1256" width="111.2" height="8" fill="#2563eb"/><text x="850.2" y="1264" font-size="9" fill="#333">26.74</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="2098" viewBox="0 0 960 2098" role="img" aria-label="zgc collectors and build modes · throughput and allocation latency" font-family="'IBM Plex Mono', 'JetBrains Mono', ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', 'Liberation Mono', monospace">
+<title>zgc collectors and build modes · throughput and allocation latency</title>
+<text x="28" y="42" font-size="20" font-weight="700" fill="#727B87">zgc collectors and build modes · throughput and allocation latency</text>
+<text x="28" y="64" font-size="12" fill="#727B87">Lima VM zjit-bench (Ubuntu 26.04 aarch64, vz, 2 vCPU, 4 GiB) · medians of timed runs · lower is better</text>
+<rect x="28" y="80" width="14" height="12" rx="1.5" fill="#3B7DF0"/>
+<text x="50" y="90" font-size="12" fill="#727B87">zgc</text>
+<line x1="28.0" y1="120.5" x2="464.0" y2="120.5" stroke="#8B949E" stroke-opacity="0.35"/>
+<text x="28.0" y="142" font-size="13" font-weight="700" fill="#727B87">alloc_throughput</text>
+<text x="28.0" y="159" font-size="12" fill="#727B87">time to run the workload, lower is better</text>
+<line x1="121.2" y1="172" x2="121.2" y2="549" stroke="#8B949E" stroke-opacity="0.5"/>
+<text x="121.2" y="564" font-size="11" text-anchor="middle" fill="#727B87">0</text>
+<line x1="197.2" y1="172" x2="197.2" y2="549" stroke="#8B949E" stroke-opacity="0.2"/>
+<text x="197.2" y="564" font-size="11" text-anchor="middle" fill="#727B87">25</text>
+<line x1="273.2" y1="172" x2="273.2" y2="549" stroke="#8B949E" stroke-opacity="0.2"/>
+<text x="273.2" y="564" font-size="11" text-anchor="middle" fill="#727B87">50</text>
+<line x1="349.2" y1="172" x2="349.2" y2="549" stroke="#8B949E" stroke-opacity="0.2"/>
+<text x="349.2" y="564" font-size="11" text-anchor="middle" fill="#727B87">75</text>
+<line x1="425.2" y1="172" x2="425.2" y2="549" stroke="#8B949E" stroke-opacity="0.2"/>
+<text x="425.2" y="564" font-size="11" text-anchor="middle" fill="#727B87">100</text>
+<text x="273.2" y="583" font-size="11" text-anchor="middle" fill="#727B87">milliseconds</text>
+<text x="28.0" y="189" font-size="11" font-weight="700" fill="#727B87">C reference</text>
+<text x="111.19999999999999" y="205.5" font-size="12" text-anchor="end" fill="#727B87">rc</text>
+<rect x="121.2" y="196" width="241.5" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="368.7" y="205.5" font-size="12" fill="#3B7DF0" font-weight="700">79.5</text>
+<text x="111.19999999999999" y="221.5" font-size="12" text-anchor="end" fill="#727B87">perceus</text>
+<rect x="121.2" y="212" width="244.9" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="372.1" y="221.5" font-size="12" fill="#3B7DF0" font-weight="700">80.6</text>
+<text x="111.19999999999999" y="237.5" font-size="12" text-anchor="end" fill="#727B87">incremental</text>
+<rect x="121.2" y="228" width="246.8" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="374.0" y="237.5" font-size="12" fill="#3B7DF0" font-weight="700">81.2</text>
+<text x="28.0" y="259" font-size="11" font-weight="700" fill="#727B87">Zig port</text>
+<text x="111.19999999999999" y="275.5" font-size="12" text-anchor="end" fill="#727B87">rc</text>
+<rect x="121.2" y="266" width="267.5" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="394.7" y="275.5" font-size="12" fill="#3B7DF0" font-weight="700">88.0</text>
+<text x="111.19999999999999" y="291.5" font-size="12" text-anchor="end" fill="#727B87">perceus</text>
+<rect x="121.2" y="282" width="269.1" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="396.3" y="291.5" font-size="12" fill="#3B7DF0" font-weight="700">88.5</text>
+<text x="111.19999999999999" y="307.5" font-size="12" text-anchor="end" fill="#727B87">incremental</text>
+<rect x="121.2" y="298" width="262.0" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="389.2" y="307.5" font-size="12" fill="#3B7DF0" font-weight="700">86.2</text>
+<text x="111.19999999999999" y="323.5" font-size="12" text-anchor="end" fill="#727B87">epoch</text>
+<rect x="121.2" y="314" width="264.7" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="391.9" y="323.5" font-size="12" fill="#3B7DF0" font-weight="700">87.1</text>
+<text x="111.19999999999999" y="339.5" font-size="12" text-anchor="end" fill="#727B87">compact</text>
+<rect x="121.2" y="330" width="263.6" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="390.8" y="339.5" font-size="12" fill="#3B7DF0" font-weight="700">86.7</text>
+<text x="28.0" y="361" font-size="11" font-weight="700" fill="#727B87">Zig port · -Dpool</text>
+<text x="111.19999999999999" y="377.5" font-size="12" text-anchor="end" fill="#727B87">rc</text>
+<rect x="121.2" y="368" width="121.1" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="248.3" y="377.5" font-size="12" fill="#3B7DF0" font-weight="700">39.8</text>
+<text x="111.19999999999999" y="393.5" font-size="12" text-anchor="end" fill="#727B87">perceus</text>
+<rect x="121.2" y="384" width="118.1" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="245.3" y="393.5" font-size="12" fill="#3B7DF0" font-weight="700">38.8</text>
+<text x="111.19999999999999" y="409.5" font-size="12" text-anchor="end" fill="#727B87">incremental</text>
+<rect x="121.2" y="400" width="118.0" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="245.2" y="409.5" font-size="12" fill="#3B7DF0" font-weight="700">38.8</text>
+<text x="111.19999999999999" y="425.5" font-size="12" text-anchor="end" fill="#727B87">epoch</text>
+<rect x="121.2" y="416" width="263.2" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="390.4" y="425.5" font-size="12" fill="#3B7DF0" font-weight="700">86.6</text>
+<text x="111.19999999999999" y="441.5" font-size="12" text-anchor="end" fill="#727B87">compact</text>
+<rect x="121.2" y="432" width="118.4" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="245.6" y="441.5" font-size="12" fill="#3B7DF0" font-weight="700">38.9</text>
+<text x="28.0" y="463" font-size="11" font-weight="700" fill="#727B87">Zig port · -Dplain-malloc</text>
+<text x="111.19999999999999" y="479.5" font-size="12" text-anchor="end" fill="#727B87">rc</text>
+<rect x="121.2" y="470" width="261.4" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="388.6" y="479.5" font-size="12" fill="#3B7DF0" font-weight="700">86.0</text>
+<text x="111.19999999999999" y="495.5" font-size="12" text-anchor="end" fill="#727B87">perceus</text>
+<rect x="121.2" y="486" width="262.9" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="390.1" y="495.5" font-size="12" fill="#3B7DF0" font-weight="700">86.5</text>
+<text x="111.19999999999999" y="511.5" font-size="12" text-anchor="end" fill="#727B87">incremental</text>
+<rect x="121.2" y="502" width="265.1" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="392.3" y="511.5" font-size="12" fill="#3B7DF0" font-weight="700">87.2</text>
+<text x="111.19999999999999" y="527.5" font-size="12" text-anchor="end" fill="#727B87">epoch</text>
+<rect x="121.2" y="518" width="263.6" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="390.8" y="527.5" font-size="12" fill="#3B7DF0" font-weight="700">86.7</text>
+<text x="111.19999999999999" y="543.5" font-size="12" text-anchor="end" fill="#727B87">compact</text>
+<rect x="121.2" y="534" width="265.4" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="392.6" y="543.5" font-size="12" fill="#3B7DF0" font-weight="700">87.3</text>
+<line x1="496.0" y1="120.5" x2="932.0" y2="120.5" stroke="#8B949E" stroke-opacity="0.35"/>
+<text x="496.0" y="142" font-size="13" font-weight="700" fill="#727B87">short_lived</text>
+<text x="496.0" y="159" font-size="12" fill="#727B87">time to run the workload, lower is better</text>
+<line x1="589.2" y1="172" x2="589.2" y2="549" stroke="#8B949E" stroke-opacity="0.5"/>
+<text x="589.2" y="564" font-size="11" text-anchor="middle" fill="#727B87">0</text>
+<line x1="690.5" y1="172" x2="690.5" y2="549" stroke="#8B949E" stroke-opacity="0.2"/>
+<text x="690.5" y="564" font-size="11" text-anchor="middle" fill="#727B87">100</text>
+<line x1="791.9" y1="172" x2="791.9" y2="549" stroke="#8B949E" stroke-opacity="0.2"/>
+<text x="791.9" y="564" font-size="11" text-anchor="middle" fill="#727B87">200</text>
+<line x1="893.2" y1="172" x2="893.2" y2="549" stroke="#8B949E" stroke-opacity="0.2"/>
+<text x="893.2" y="564" font-size="11" text-anchor="middle" fill="#727B87">300</text>
+<text x="741.2" y="583" font-size="11" text-anchor="middle" fill="#727B87">milliseconds</text>
+<text x="496.0" y="189" font-size="11" font-weight="700" fill="#727B87">C reference</text>
+<text x="579.2" y="205.5" font-size="12" text-anchor="end" fill="#727B87">rc</text>
+<rect x="589.2" y="196" width="200.6" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="795.8" y="205.5" font-size="12" fill="#3B7DF0" font-weight="700">198</text>
+<text x="579.2" y="221.5" font-size="12" text-anchor="end" fill="#727B87">perceus</text>
+<rect x="589.2" y="212" width="199.4" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="794.6" y="221.5" font-size="12" fill="#3B7DF0" font-weight="700">197</text>
+<text x="579.2" y="237.5" font-size="12" text-anchor="end" fill="#727B87">incremental</text>
+<rect x="589.2" y="228" width="198.6" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="793.8" y="237.5" font-size="12" fill="#3B7DF0" font-weight="700">196</text>
+<text x="496.0" y="259" font-size="11" font-weight="700" fill="#727B87">Zig port</text>
+<text x="579.2" y="275.5" font-size="12" text-anchor="end" fill="#727B87">rc</text>
+<rect x="589.2" y="266" width="211.0" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="806.2" y="275.5" font-size="12" fill="#3B7DF0" font-weight="700">208</text>
+<text x="579.2" y="291.5" font-size="12" text-anchor="end" fill="#727B87">perceus</text>
+<rect x="589.2" y="282" width="216.2" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="811.4" y="291.5" font-size="12" fill="#3B7DF0" font-weight="700">213</text>
+<text x="579.2" y="307.5" font-size="12" text-anchor="end" fill="#727B87">incremental</text>
+<rect x="589.2" y="298" width="207.7" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="802.9" y="307.5" font-size="12" fill="#3B7DF0" font-weight="700">205</text>
+<text x="579.2" y="323.5" font-size="12" text-anchor="end" fill="#727B87">epoch</text>
+<rect x="589.2" y="314" width="214.8" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="810.0" y="323.5" font-size="12" fill="#3B7DF0" font-weight="700">212</text>
+<text x="579.2" y="339.5" font-size="12" text-anchor="end" fill="#727B87">compact</text>
+<rect x="589.2" y="330" width="212.5" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="807.7" y="339.5" font-size="12" fill="#3B7DF0" font-weight="700">210</text>
+<text x="496.0" y="361" font-size="11" font-weight="700" fill="#727B87">Zig port · -Dpool</text>
+<text x="579.2" y="377.5" font-size="12" text-anchor="end" fill="#727B87">rc</text>
+<rect x="589.2" y="368" width="71.7" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="666.9" y="377.5" font-size="12" fill="#3B7DF0" font-weight="700">70.8</text>
+<text x="579.2" y="393.5" font-size="12" text-anchor="end" fill="#727B87">perceus</text>
+<rect x="589.2" y="384" width="71.3" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="666.5" y="393.5" font-size="12" fill="#3B7DF0" font-weight="700">70.4</text>
+<text x="579.2" y="409.5" font-size="12" text-anchor="end" fill="#727B87">incremental</text>
+<rect x="589.2" y="400" width="71.5" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="666.7" y="409.5" font-size="12" fill="#3B7DF0" font-weight="700">70.5</text>
+<text x="579.2" y="425.5" font-size="12" text-anchor="end" fill="#727B87">epoch</text>
+<rect x="589.2" y="416" width="212.3" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="807.5" y="425.5" font-size="12" fill="#3B7DF0" font-weight="700">209</text>
+<text x="579.2" y="441.5" font-size="12" text-anchor="end" fill="#727B87">compact</text>
+<rect x="589.2" y="432" width="72.2" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="667.4" y="441.5" font-size="12" fill="#3B7DF0" font-weight="700">71.2</text>
+<text x="496.0" y="463" font-size="11" font-weight="700" fill="#727B87">Zig port · -Dplain-malloc</text>
+<text x="579.2" y="479.5" font-size="12" text-anchor="end" fill="#727B87">rc</text>
+<rect x="589.2" y="470" width="215.9" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="811.1" y="479.5" font-size="12" fill="#3B7DF0" font-weight="700">213</text>
+<text x="579.2" y="495.5" font-size="12" text-anchor="end" fill="#727B87">perceus</text>
+<rect x="589.2" y="486" width="210.0" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="805.2" y="495.5" font-size="12" fill="#3B7DF0" font-weight="700">207</text>
+<text x="579.2" y="511.5" font-size="12" text-anchor="end" fill="#727B87">incremental</text>
+<rect x="589.2" y="502" width="212.6" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="807.8" y="511.5" font-size="12" fill="#3B7DF0" font-weight="700">210</text>
+<text x="579.2" y="527.5" font-size="12" text-anchor="end" fill="#727B87">epoch</text>
+<rect x="589.2" y="518" width="214.0" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="809.2" y="527.5" font-size="12" fill="#3B7DF0" font-weight="700">211</text>
+<text x="579.2" y="543.5" font-size="12" text-anchor="end" fill="#727B87">compact</text>
+<rect x="589.2" y="534" width="215.4" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="810.6" y="543.5" font-size="12" fill="#3B7DF0" font-weight="700">213</text>
+<line x1="28.0" y1="612.5" x2="464.0" y2="612.5" stroke="#8B949E" stroke-opacity="0.35"/>
+<text x="28.0" y="634" font-size="13" font-weight="700" fill="#727B87">cyclic_garbage</text>
+<text x="28.0" y="651" font-size="12" fill="#727B87">time to run the workload, lower is better</text>
+<line x1="121.2" y1="664" x2="121.2" y2="1041" stroke="#8B949E" stroke-opacity="0.5"/>
+<text x="121.2" y="1056" font-size="11" text-anchor="middle" fill="#727B87">0</text>
+<line x1="197.2" y1="664" x2="197.2" y2="1041" stroke="#8B949E" stroke-opacity="0.2"/>
+<text x="197.2" y="1056" font-size="11" text-anchor="middle" fill="#727B87">50</text>
+<line x1="273.2" y1="664" x2="273.2" y2="1041" stroke="#8B949E" stroke-opacity="0.2"/>
+<text x="273.2" y="1056" font-size="11" text-anchor="middle" fill="#727B87">100</text>
+<line x1="349.2" y1="664" x2="349.2" y2="1041" stroke="#8B949E" stroke-opacity="0.2"/>
+<text x="349.2" y="1056" font-size="11" text-anchor="middle" fill="#727B87">150</text>
+<line x1="425.2" y1="664" x2="425.2" y2="1041" stroke="#8B949E" stroke-opacity="0.2"/>
+<text x="425.2" y="1056" font-size="11" text-anchor="middle" fill="#727B87">200</text>
+<text x="273.2" y="1075" font-size="11" text-anchor="middle" fill="#727B87">milliseconds</text>
+<text x="28.0" y="681" font-size="11" font-weight="700" fill="#727B87">C reference</text>
+<text x="111.19999999999999" y="697.5" font-size="12" text-anchor="end" fill="#727B87">rc</text>
+<rect x="121.2" y="688" width="19.5" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="146.7" y="697.5" font-size="12" fill="#3B7DF0" font-weight="700">12.8</text>
+<text x="111.19999999999999" y="713.5" font-size="12" text-anchor="end" fill="#727B87">perceus</text>
+<rect x="121.2" y="704" width="86.5" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="213.7" y="713.5" font-size="12" fill="#3B7DF0" font-weight="700">56.9</text>
+<text x="111.19999999999999" y="729.5" font-size="12" text-anchor="end" fill="#727B87">incremental</text>
+<rect x="121.2" y="720" width="98.3" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="225.5" y="729.5" font-size="12" fill="#3B7DF0" font-weight="700">64.7</text>
+<text x="28.0" y="751" font-size="11" font-weight="700" fill="#727B87">Zig port</text>
+<text x="111.19999999999999" y="767.5" font-size="12" text-anchor="end" fill="#727B87">rc</text>
+<rect x="121.2" y="758" width="41.0" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="168.2" y="767.5" font-size="12" fill="#3B7DF0" font-weight="700">26.9</text>
+<text x="111.19999999999999" y="783.5" font-size="12" text-anchor="end" fill="#727B87">perceus</text>
+<rect x="121.2" y="774" width="79.5" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="206.7" y="783.5" font-size="12" fill="#3B7DF0" font-weight="700">52.3</text>
+<text x="111.19999999999999" y="799.5" font-size="12" text-anchor="end" fill="#727B87">incremental</text>
+<rect x="121.2" y="790" width="147.3" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="274.5" y="799.5" font-size="12" fill="#3B7DF0" font-weight="700">96.9</text>
+<text x="111.19999999999999" y="815.5" font-size="12" text-anchor="end" fill="#727B87">epoch</text>
+<rect x="121.2" y="806" width="257.8" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="385.0" y="815.5" font-size="12" fill="#3B7DF0" font-weight="700">170</text>
+<text x="111.19999999999999" y="831.5" font-size="12" text-anchor="end" fill="#727B87">compact</text>
+<rect x="121.2" y="822" width="49.0" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="176.2" y="831.5" font-size="12" fill="#3B7DF0" font-weight="700">32.3</text>
+<text x="28.0" y="853" font-size="11" font-weight="700" fill="#727B87">Zig port · -Dpool</text>
+<text x="111.19999999999999" y="869.5" font-size="12" text-anchor="end" fill="#727B87">rc</text>
+<rect x="121.2" y="860" width="41.4" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="168.6" y="869.5" font-size="12" fill="#3B7DF0" font-weight="700">27.2</text>
+<text x="111.19999999999999" y="885.5" font-size="12" text-anchor="end" fill="#727B87">perceus</text>
+<rect x="121.2" y="876" width="81.1" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="208.3" y="885.5" font-size="12" fill="#3B7DF0" font-weight="700">53.3</text>
+<text x="111.19999999999999" y="901.5" font-size="12" text-anchor="end" fill="#727B87">incremental</text>
+<rect x="121.2" y="892" width="148.3" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="275.5" y="901.5" font-size="12" fill="#3B7DF0" font-weight="700">97.5</text>
+<text x="111.19999999999999" y="917.5" font-size="12" text-anchor="end" fill="#727B87">epoch</text>
+<rect x="121.2" y="908" width="267.8" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="395.0" y="917.5" font-size="12" fill="#3B7DF0" font-weight="700">176</text>
+<text x="111.19999999999999" y="933.5" font-size="12" text-anchor="end" fill="#727B87">compact</text>
+<rect x="121.2" y="924" width="49.4" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="176.6" y="933.5" font-size="12" fill="#3B7DF0" font-weight="700">32.5</text>
+<text x="28.0" y="955" font-size="11" font-weight="700" fill="#727B87">Zig port · -Dplain-malloc</text>
+<text x="111.19999999999999" y="971.5" font-size="12" text-anchor="end" fill="#727B87">rc</text>
+<rect x="121.2" y="962" width="78.3" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="205.5" y="971.5" font-size="12" fill="#3B7DF0" font-weight="700">51.5</text>
+<text x="111.19999999999999" y="987.5" font-size="12" text-anchor="end" fill="#727B87">perceus</text>
+<rect x="121.2" y="978" width="187.8" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="315.0" y="987.5" font-size="12" fill="#3B7DF0" font-weight="700">124</text>
+<text x="111.19999999999999" y="1003.5" font-size="12" text-anchor="end" fill="#727B87">incremental</text>
+<rect x="121.2" y="994" width="257.8" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="385.0" y="1003.5" font-size="12" fill="#3B7DF0" font-weight="700">170</text>
+<text x="111.19999999999999" y="1019.5" font-size="12" text-anchor="end" fill="#727B87">epoch</text>
+<rect x="121.2" y="1010" width="281.2" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="408.4" y="1019.5" font-size="12" fill="#3B7DF0" font-weight="700">185</text>
+<text x="111.19999999999999" y="1035.5" font-size="12" text-anchor="end" fill="#727B87">compact</text>
+<rect x="121.2" y="1026" width="154.2" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="281.4" y="1035.5" font-size="12" fill="#3B7DF0" font-weight="700">101</text>
+<line x1="496.0" y1="612.5" x2="932.0" y2="612.5" stroke="#8B949E" stroke-opacity="0.35"/>
+<text x="496.0" y="634" font-size="13" font-weight="700" fill="#727B87">live_heap_churn</text>
+<text x="496.0" y="651" font-size="12" fill="#727B87">time to run the workload, lower is better</text>
+<line x1="589.2" y1="664" x2="589.2" y2="1041" stroke="#8B949E" stroke-opacity="0.5"/>
+<text x="589.2" y="1056" font-size="11" text-anchor="middle" fill="#727B87">0</text>
+<line x1="665.2" y1="664" x2="665.2" y2="1041" stroke="#8B949E" stroke-opacity="0.2"/>
+<text x="665.2" y="1056" font-size="11" text-anchor="middle" fill="#727B87">100</text>
+<line x1="741.2" y1="664" x2="741.2" y2="1041" stroke="#8B949E" stroke-opacity="0.2"/>
+<text x="741.2" y="1056" font-size="11" text-anchor="middle" fill="#727B87">200</text>
+<line x1="817.2" y1="664" x2="817.2" y2="1041" stroke="#8B949E" stroke-opacity="0.2"/>
+<text x="817.2" y="1056" font-size="11" text-anchor="middle" fill="#727B87">300</text>
+<line x1="893.2" y1="664" x2="893.2" y2="1041" stroke="#8B949E" stroke-opacity="0.2"/>
+<text x="893.2" y="1056" font-size="11" text-anchor="middle" fill="#727B87">400</text>
+<text x="741.2" y="1075" font-size="11" text-anchor="middle" fill="#727B87">milliseconds</text>
+<text x="496.0" y="681" font-size="11" font-weight="700" fill="#727B87">C reference</text>
+<text x="579.2" y="697.5" font-size="12" text-anchor="end" fill="#727B87">rc</text>
+<rect x="589.2" y="688" width="20.7" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="615.9" y="697.5" font-size="12" fill="#3B7DF0" font-weight="700">27.2</text>
+<text x="579.2" y="713.5" font-size="12" text-anchor="end" fill="#727B87">perceus</text>
+<rect x="589.2" y="704" width="126.3" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="721.5" y="713.5" font-size="12" fill="#3B7DF0" font-weight="700">166</text>
+<text x="579.2" y="729.5" font-size="12" text-anchor="end" fill="#727B87">incremental</text>
+<rect x="589.2" y="720" width="129.9" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="725.1" y="729.5" font-size="12" fill="#3B7DF0" font-weight="700">171</text>
+<text x="496.0" y="751" font-size="11" font-weight="700" fill="#727B87">Zig port</text>
+<text x="579.2" y="767.5" font-size="12" text-anchor="end" fill="#727B87">rc</text>
+<rect x="589.2" y="758" width="39.9" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="635.1" y="767.5" font-size="12" fill="#3B7DF0" font-weight="700">52.6</text>
+<text x="579.2" y="783.5" font-size="12" text-anchor="end" fill="#727B87">perceus</text>
+<rect x="589.2" y="774" width="75.8" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="671.0" y="783.5" font-size="12" fill="#3B7DF0" font-weight="700">99.8</text>
+<text x="579.2" y="799.5" font-size="12" text-anchor="end" fill="#727B87">incremental</text>
+<rect x="589.2" y="790" width="120.7" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="715.9" y="799.5" font-size="12" fill="#3B7DF0" font-weight="700">159</text>
+<text x="579.2" y="815.5" font-size="12" text-anchor="end" fill="#727B87">epoch</text>
+<rect x="589.2" y="806" width="168.5" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="763.7" y="815.5" font-size="12" fill="#3B7DF0" font-weight="700">222</text>
+<text x="579.2" y="831.5" font-size="12" text-anchor="end" fill="#727B87">compact</text>
+<rect x="589.2" y="822" width="136.9" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="732.1" y="831.5" font-size="12" fill="#3B7DF0" font-weight="700">180</text>
+<text x="496.0" y="853" font-size="11" font-weight="700" fill="#727B87">Zig port · -Dpool</text>
+<text x="579.2" y="869.5" font-size="12" text-anchor="end" fill="#727B87">rc</text>
+<rect x="589.2" y="860" width="37.1" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="632.3" y="869.5" font-size="12" fill="#3B7DF0" font-weight="700">48.8</text>
+<text x="579.2" y="885.5" font-size="12" text-anchor="end" fill="#727B87">perceus</text>
+<rect x="589.2" y="876" width="75.5" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="670.7" y="885.5" font-size="12" fill="#3B7DF0" font-weight="700">99.3</text>
+<text x="579.2" y="901.5" font-size="12" text-anchor="end" fill="#727B87">incremental</text>
+<rect x="589.2" y="892" width="127.0" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="722.2" y="901.5" font-size="12" fill="#3B7DF0" font-weight="700">167</text>
+<text x="579.2" y="917.5" font-size="12" text-anchor="end" fill="#727B87">epoch</text>
+<rect x="589.2" y="908" width="218.6" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="813.8" y="917.5" font-size="12" fill="#3B7DF0" font-weight="700">288</text>
+<text x="579.2" y="933.5" font-size="12" text-anchor="end" fill="#727B87">compact</text>
+<rect x="589.2" y="924" width="161.6" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="756.8" y="933.5" font-size="12" fill="#3B7DF0" font-weight="700">213</text>
+<text x="496.0" y="955" font-size="11" font-weight="700" fill="#727B87">Zig port · -Dplain-malloc</text>
+<text x="579.2" y="971.5" font-size="12" text-anchor="end" fill="#727B87">rc</text>
+<rect x="589.2" y="962" width="54.7" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="649.9" y="971.5" font-size="12" fill="#3B7DF0" font-weight="700">72.0</text>
+<text x="579.2" y="987.5" font-size="12" text-anchor="end" fill="#727B87">perceus</text>
+<rect x="589.2" y="978" width="216.5" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="811.7" y="987.5" font-size="12" fill="#3B7DF0" font-weight="700">285</text>
+<text x="579.2" y="1003.5" font-size="12" text-anchor="end" fill="#727B87">incremental</text>
+<rect x="589.2" y="994" width="291.9" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="887.1" y="1003.5" font-size="12" fill="#3B7DF0" font-weight="700">384</text>
+<text x="579.2" y="1019.5" font-size="12" text-anchor="end" fill="#727B87">epoch</text>
+<rect x="589.2" y="1010" width="162.7" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="757.9" y="1019.5" font-size="12" fill="#3B7DF0" font-weight="700">214</text>
+<text x="579.2" y="1035.5" font-size="12" text-anchor="end" fill="#727B87">compact</text>
+<rect x="589.2" y="1026" width="241.2" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="836.4" y="1035.5" font-size="12" fill="#3B7DF0" font-weight="700">317</text>
+<line x1="28.0" y1="1104.5" x2="464.0" y2="1104.5" stroke="#8B949E" stroke-opacity="0.35"/>
+<text x="28.0" y="1126" font-size="13" font-weight="700" fill="#727B87">big_live_churn</text>
+<text x="28.0" y="1143" font-size="12" fill="#727B87">time to run the workload, lower is better</text>
+<line x1="121.2" y1="1156" x2="121.2" y2="1533" stroke="#8B949E" stroke-opacity="0.5"/>
+<text x="121.2" y="1548" font-size="11" text-anchor="middle" fill="#727B87">0</text>
+<line x1="220.1" y1="1156" x2="220.1" y2="1533" stroke="#8B949E" stroke-opacity="0.2"/>
+<text x="220.1" y="1548" font-size="11" text-anchor="middle" fill="#727B87">1,000</text>
+<line x1="319.1" y1="1156" x2="319.1" y2="1533" stroke="#8B949E" stroke-opacity="0.2"/>
+<text x="319.1" y="1548" font-size="11" text-anchor="middle" fill="#727B87">2,000</text>
+<line x1="418.0" y1="1156" x2="418.0" y2="1533" stroke="#8B949E" stroke-opacity="0.2"/>
+<text x="418.0" y="1548" font-size="11" text-anchor="middle" fill="#727B87">3,000</text>
+<text x="269.6" y="1567" font-size="11" text-anchor="middle" fill="#727B87">milliseconds</text>
+<text x="28.0" y="1173" font-size="11" font-weight="700" fill="#727B87">C reference</text>
+<text x="111.19999999999999" y="1189.5" font-size="12" text-anchor="end" fill="#727B87">rc</text>
+<rect x="121.2" y="1180" width="6.5" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="133.7" y="1189.5" font-size="12" fill="#3B7DF0" font-weight="700">65.5</text>
+<text x="111.19999999999999" y="1205.5" font-size="12" text-anchor="end" fill="#727B87">perceus</text>
+<rect x="121.2" y="1196" width="33.3" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="160.5" y="1205.5" font-size="12" fill="#3B7DF0" font-weight="700">336</text>
+<text x="111.19999999999999" y="1221.5" font-size="12" text-anchor="end" fill="#727B87">incremental</text>
+<rect x="121.2" y="1212" width="32.8" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="160.0" y="1221.5" font-size="12" fill="#3B7DF0" font-weight="700">332</text>
+<text x="28.0" y="1243" font-size="11" font-weight="700" fill="#727B87">Zig port</text>
+<text x="111.19999999999999" y="1259.5" font-size="12" text-anchor="end" fill="#727B87">rc</text>
+<rect x="121.2" y="1250" width="10.4" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="137.6" y="1259.5" font-size="12" fill="#3B7DF0" font-weight="700">105</text>
+<text x="111.19999999999999" y="1275.5" font-size="12" text-anchor="end" fill="#727B87">perceus</text>
+<rect x="121.2" y="1266" width="25.1" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="152.3" y="1275.5" font-size="12" fill="#3B7DF0" font-weight="700">254</text>
+<text x="111.19999999999999" y="1291.5" font-size="12" text-anchor="end" fill="#727B87">incremental</text>
+<rect x="121.2" y="1282" width="31.7" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="158.9" y="1291.5" font-size="12" fill="#3B7DF0" font-weight="700">321</text>
+<text x="111.19999999999999" y="1307.5" font-size="12" text-anchor="end" fill="#727B87">epoch</text>
+<rect x="121.2" y="1298" width="26.6" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="153.8" y="1307.5" font-size="12" fill="#3B7DF0" font-weight="700">269</text>
+<text x="111.19999999999999" y="1323.5" font-size="12" text-anchor="end" fill="#727B87">compact</text>
+<rect x="121.2" y="1314" width="204.0" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="331.2" y="1323.5" font-size="12" fill="#3B7DF0" font-weight="700">2,062</text>
+<text x="28.0" y="1345" font-size="11" font-weight="700" fill="#727B87">Zig port · -Dpool</text>
+<text x="111.19999999999999" y="1361.5" font-size="12" text-anchor="end" fill="#727B87">rc</text>
+<rect x="121.2" y="1352" width="9.1" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="136.3" y="1361.5" font-size="12" fill="#3B7DF0" font-weight="700">91.7</text>
+<text x="111.19999999999999" y="1377.5" font-size="12" text-anchor="end" fill="#727B87">perceus</text>
+<rect x="121.2" y="1368" width="21.2" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="148.4" y="1377.5" font-size="12" fill="#3B7DF0" font-weight="700">214</text>
+<text x="111.19999999999999" y="1393.5" font-size="12" text-anchor="end" fill="#727B87">incremental</text>
+<rect x="121.2" y="1384" width="31.7" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="158.9" y="1393.5" font-size="12" fill="#3B7DF0" font-weight="700">320</text>
+<text x="111.19999999999999" y="1409.5" font-size="12" text-anchor="end" fill="#727B87">epoch</text>
+<rect x="121.2" y="1400" width="25.2" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="152.4" y="1409.5" font-size="12" fill="#3B7DF0" font-weight="700">255</text>
+<text x="111.19999999999999" y="1425.5" font-size="12" text-anchor="end" fill="#727B87">compact</text>
+<rect x="121.2" y="1416" width="206.2" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="333.4" y="1425.5" font-size="12" fill="#3B7DF0" font-weight="700">2,085</text>
+<text x="28.0" y="1447" font-size="11" font-weight="700" fill="#727B87">Zig port · -Dplain-malloc</text>
+<text x="111.19999999999999" y="1463.5" font-size="12" text-anchor="end" fill="#727B87">rc</text>
+<rect x="121.2" y="1454" width="14.3" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="141.5" y="1463.5" font-size="12" fill="#3B7DF0" font-weight="700">144</text>
+<text x="111.19999999999999" y="1479.5" font-size="12" text-anchor="end" fill="#727B87">perceus</text>
+<rect x="121.2" y="1470" width="43.1" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="170.3" y="1479.5" font-size="12" fill="#3B7DF0" font-weight="700">436</text>
+<text x="111.19999999999999" y="1495.5" font-size="12" text-anchor="end" fill="#727B87">incremental</text>
+<rect x="121.2" y="1486" width="62.8" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="190.0" y="1495.5" font-size="12" fill="#3B7DF0" font-weight="700">635</text>
+<text x="111.19999999999999" y="1511.5" font-size="12" text-anchor="end" fill="#727B87">epoch</text>
+<rect x="121.2" y="1502" width="26.3" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="153.5" y="1511.5" font-size="12" fill="#3B7DF0" font-weight="700">266</text>
+<text x="111.19999999999999" y="1527.5" font-size="12" text-anchor="end" fill="#727B87">compact</text>
+<rect x="121.2" y="1518" width="234.6" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="361.8" y="1527.5" font-size="12" fill="#3B7DF0" font-weight="700">2,371</text>
+<line x1="496.0" y1="1104.5" x2="932.0" y2="1104.5" stroke="#8B949E" stroke-opacity="0.35"/>
+<text x="496.0" y="1126" font-size="13" font-weight="700" fill="#727B87">huge_live_churn</text>
+<text x="496.0" y="1143" font-size="12" fill="#727B87">time to run the workload, lower is better</text>
+<line x1="589.2" y1="1156" x2="589.2" y2="1533" stroke="#8B949E" stroke-opacity="0.5"/>
+<text x="589.2" y="1548" font-size="11" text-anchor="middle" fill="#727B87">0</text>
+<line x1="685.7" y1="1156" x2="685.7" y2="1533" stroke="#8B949E" stroke-opacity="0.2"/>
+<text x="685.7" y="1548" font-size="11" text-anchor="middle" fill="#727B87">10k</text>
+<line x1="782.3" y1="1156" x2="782.3" y2="1533" stroke="#8B949E" stroke-opacity="0.2"/>
+<text x="782.3" y="1548" font-size="11" text-anchor="middle" fill="#727B87">20k</text>
+<line x1="878.8" y1="1156" x2="878.8" y2="1533" stroke="#8B949E" stroke-opacity="0.2"/>
+<text x="878.8" y="1548" font-size="11" text-anchor="middle" fill="#727B87">30k</text>
+<text x="734.0" y="1567" font-size="11" text-anchor="middle" fill="#727B87">milliseconds</text>
+<text x="496.0" y="1173" font-size="11" font-weight="700" fill="#727B87">C reference</text>
+<text x="579.2" y="1189.5" font-size="12" text-anchor="end" fill="#727B87">rc</text>
+<rect x="589.2" y="1180" width="1.5" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="596.7" y="1189.5" font-size="12" fill="#3B7DF0" font-weight="700">125</text>
+<text x="579.2" y="1205.5" font-size="12" text-anchor="end" fill="#727B87">perceus</text>
+<rect x="589.2" y="1196" width="7.3" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="602.5" y="1205.5" font-size="12" fill="#3B7DF0" font-weight="700">754</text>
+<text x="579.2" y="1221.5" font-size="12" text-anchor="end" fill="#727B87">incremental</text>
+<rect x="589.2" y="1212" width="7.5" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="602.7" y="1221.5" font-size="12" fill="#3B7DF0" font-weight="700">780</text>
+<text x="496.0" y="1243" font-size="11" font-weight="700" fill="#727B87">Zig port</text>
+<text x="579.2" y="1259.5" font-size="12" text-anchor="end" fill="#727B87">rc</text>
+<rect x="589.2" y="1250" width="2.1" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="597.3" y="1259.5" font-size="12" fill="#3B7DF0" font-weight="700">212</text>
+<text x="579.2" y="1275.5" font-size="12" text-anchor="end" fill="#727B87">perceus</text>
+<rect x="589.2" y="1266" width="6.1" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="601.3" y="1275.5" font-size="12" fill="#3B7DF0" font-weight="700">632</text>
+<text x="579.2" y="1291.5" font-size="12" text-anchor="end" fill="#727B87">incremental</text>
+<rect x="589.2" y="1282" width="10.0" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="605.2" y="1291.5" font-size="12" fill="#3B7DF0" font-weight="700">1,037</text>
+<text x="579.2" y="1307.5" font-size="12" text-anchor="end" fill="#727B87">epoch</text>
+<rect x="589.2" y="1298" width="4.3" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="599.5" y="1307.5" font-size="12" fill="#3B7DF0" font-weight="700">445</text>
+<text x="579.2" y="1323.5" font-size="12" text-anchor="end" fill="#727B87">compact</text>
+<rect x="589.2" y="1314" width="169.1" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="764.3" y="1323.5" font-size="12" fill="#3B7DF0" font-weight="700">17,521</text>
+<text x="496.0" y="1345" font-size="11" font-weight="700" fill="#727B87">Zig port · -Dpool</text>
+<text x="579.2" y="1361.5" font-size="12" text-anchor="end" fill="#727B87">rc</text>
+<rect x="589.2" y="1352" width="2.2" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="597.4" y="1361.5" font-size="12" fill="#3B7DF0" font-weight="700">231</text>
+<text x="579.2" y="1377.5" font-size="12" text-anchor="end" fill="#727B87">perceus</text>
+<rect x="589.2" y="1368" width="5.8" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="601.0" y="1377.5" font-size="12" fill="#3B7DF0" font-weight="700">597</text>
+<text x="579.2" y="1393.5" font-size="12" text-anchor="end" fill="#727B87">incremental</text>
+<rect x="589.2" y="1384" width="9.9" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="605.1" y="1393.5" font-size="12" fill="#3B7DF0" font-weight="700">1,028</text>
+<text x="579.2" y="1409.5" font-size="12" text-anchor="end" fill="#727B87">epoch</text>
+<rect x="589.2" y="1400" width="4.4" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="599.6" y="1409.5" font-size="12" fill="#3B7DF0" font-weight="700">459</text>
+<text x="579.2" y="1425.5" font-size="12" text-anchor="end" fill="#727B87">compact</text>
+<rect x="589.2" y="1416" width="166.9" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="762.1" y="1425.5" font-size="12" fill="#3B7DF0" font-weight="700">17,293</text>
+<text x="496.0" y="1447" font-size="11" font-weight="700" fill="#727B87">Zig port · -Dplain-malloc</text>
+<text x="579.2" y="1463.5" font-size="12" text-anchor="end" fill="#727B87">rc</text>
+<rect x="589.2" y="1454" width="2.9" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="598.1" y="1463.5" font-size="12" fill="#3B7DF0" font-weight="700">304</text>
+<text x="579.2" y="1479.5" font-size="12" text-anchor="end" fill="#727B87">perceus</text>
+<rect x="589.2" y="1470" width="11.1" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="606.3" y="1479.5" font-size="12" fill="#3B7DF0" font-weight="700">1,149</text>
+<text x="579.2" y="1495.5" font-size="12" text-anchor="end" fill="#727B87">incremental</text>
+<rect x="589.2" y="1486" width="16.0" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="611.2" y="1495.5" font-size="12" fill="#3B7DF0" font-weight="700">1,661</text>
+<text x="579.2" y="1511.5" font-size="12" text-anchor="end" fill="#727B87">epoch</text>
+<rect x="589.2" y="1502" width="4.5" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="599.7" y="1511.5" font-size="12" fill="#3B7DF0" font-weight="700">467</text>
+<text x="579.2" y="1527.5" font-size="12" text-anchor="end" fill="#727B87">compact</text>
+<rect x="589.2" y="1518" width="197.7" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="792.9" y="1527.5" font-size="12" fill="#3B7DF0" font-weight="700">20,477</text>
+<line x1="28.0" y1="1596.5" x2="464.0" y2="1596.5" stroke="#8B949E" stroke-opacity="0.35"/>
+<text x="28.0" y="1618" font-size="13" font-weight="700" fill="#727B87">ops.c alloc_drop</text>
+<text x="28.0" y="1635" font-size="12" fill="#727B87">allocation latency (allocate and drop one object)</text>
+<line x1="121.2" y1="1648" x2="121.2" y2="2025" stroke="#8B949E" stroke-opacity="0.5"/>
+<text x="121.2" y="2040" font-size="11" text-anchor="middle" fill="#727B87">0</text>
+<line x1="222.5" y1="1648" x2="222.5" y2="2025" stroke="#8B949E" stroke-opacity="0.2"/>
+<text x="222.5" y="2040" font-size="11" text-anchor="middle" fill="#727B87">5</text>
+<line x1="323.9" y1="1648" x2="323.9" y2="2025" stroke="#8B949E" stroke-opacity="0.2"/>
+<text x="323.9" y="2040" font-size="11" text-anchor="middle" fill="#727B87">10</text>
+<line x1="425.2" y1="1648" x2="425.2" y2="2025" stroke="#8B949E" stroke-opacity="0.2"/>
+<text x="425.2" y="2040" font-size="11" text-anchor="middle" fill="#727B87">15</text>
+<text x="273.2" y="2059" font-size="11" text-anchor="middle" fill="#727B87">nanoseconds per operation</text>
+<text x="28.0" y="1665" font-size="11" font-weight="700" fill="#727B87">C reference</text>
+<text x="111.19999999999999" y="1681.5" font-size="12" text-anchor="end" fill="#727B87">rc</text>
+<rect x="121.2" y="1672" width="114.5" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="241.7" y="1681.5" font-size="12" fill="#3B7DF0" font-weight="700">5.65</text>
+<text x="111.19999999999999" y="1697.5" font-size="12" text-anchor="end" fill="#727B87">perceus</text>
+<rect x="121.2" y="1688" width="188.3" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="315.5" y="1697.5" font-size="12" fill="#3B7DF0" font-weight="700">9.29</text>
+<text x="111.19999999999999" y="1713.5" font-size="12" text-anchor="end" fill="#727B87">incremental</text>
+<rect x="121.2" y="1704" width="188.5" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="315.7" y="1713.5" font-size="12" fill="#3B7DF0" font-weight="700">9.30</text>
+<text x="28.0" y="1735" font-size="11" font-weight="700" fill="#727B87">Zig port</text>
+<text x="111.19999999999999" y="1751.5" font-size="12" text-anchor="end" fill="#727B87">rc</text>
+<rect x="121.2" y="1742" width="99.5" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="226.7" y="1751.5" font-size="12" fill="#3B7DF0" font-weight="700">4.91</text>
+<text x="111.19999999999999" y="1767.5" font-size="12" text-anchor="end" fill="#727B87">perceus</text>
+<rect x="121.2" y="1758" width="96.9" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="224.1" y="1767.5" font-size="12" fill="#3B7DF0" font-weight="700">4.78</text>
+<text x="111.19999999999999" y="1783.5" font-size="12" text-anchor="end" fill="#727B87">incremental</text>
+<rect x="121.2" y="1774" width="96.1" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="223.3" y="1783.5" font-size="12" fill="#3B7DF0" font-weight="700">4.74</text>
+<text x="111.19999999999999" y="1799.5" font-size="12" text-anchor="end" fill="#727B87">epoch</text>
+<rect x="121.2" y="1790" width="278.3" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="405.5" y="1799.5" font-size="12" fill="#3B7DF0" font-weight="700">13.7</text>
+<text x="111.19999999999999" y="1815.5" font-size="12" text-anchor="end" fill="#727B87">compact</text>
+<rect x="121.2" y="1806" width="99.3" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="226.5" y="1815.5" font-size="12" fill="#3B7DF0" font-weight="700">4.90</text>
+<text x="28.0" y="1837" font-size="11" font-weight="700" fill="#727B87">Zig port · -Dpool</text>
+<text x="111.19999999999999" y="1853.5" font-size="12" text-anchor="end" fill="#727B87">rc</text>
+<rect x="121.2" y="1844" width="96.5" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="223.7" y="1853.5" font-size="12" fill="#3B7DF0" font-weight="700">4.76</text>
+<text x="111.19999999999999" y="1869.5" font-size="12" text-anchor="end" fill="#727B87">perceus</text>
+<rect x="121.2" y="1860" width="97.1" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="224.3" y="1869.5" font-size="12" fill="#3B7DF0" font-weight="700">4.79</text>
+<text x="111.19999999999999" y="1885.5" font-size="12" text-anchor="end" fill="#727B87">incremental</text>
+<rect x="121.2" y="1876" width="96.7" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="223.9" y="1885.5" font-size="12" fill="#3B7DF0" font-weight="700">4.77</text>
+<text x="111.19999999999999" y="1901.5" font-size="12" text-anchor="end" fill="#727B87">epoch</text>
+<rect x="121.2" y="1892" width="277.7" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="404.9" y="1901.5" font-size="12" fill="#3B7DF0" font-weight="700">13.7</text>
+<text x="111.19999999999999" y="1917.5" font-size="12" text-anchor="end" fill="#727B87">compact</text>
+<rect x="121.2" y="1908" width="95.7" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="222.9" y="1917.5" font-size="12" fill="#3B7DF0" font-weight="700">4.72</text>
+<text x="28.0" y="1939" font-size="11" font-weight="700" fill="#727B87">Zig port · -Dplain-malloc</text>
+<text x="111.19999999999999" y="1955.5" font-size="12" text-anchor="end" fill="#727B87">rc</text>
+<rect x="121.2" y="1946" width="207.3" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="334.5" y="1955.5" font-size="12" fill="#3B7DF0" font-weight="700">10.2</text>
+<text x="111.19999999999999" y="1971.5" font-size="12" text-anchor="end" fill="#727B87">perceus</text>
+<rect x="121.2" y="1962" width="219.7" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="346.9" y="1971.5" font-size="12" fill="#3B7DF0" font-weight="700">10.8</text>
+<text x="111.19999999999999" y="1987.5" font-size="12" text-anchor="end" fill="#727B87">incremental</text>
+<rect x="121.2" y="1978" width="210.0" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="337.2" y="1987.5" font-size="12" fill="#3B7DF0" font-weight="700">10.4</text>
+<text x="111.19999999999999" y="2003.5" font-size="12" text-anchor="end" fill="#727B87">epoch</text>
+<rect x="121.2" y="1994" width="287.8" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="415.0" y="2003.5" font-size="12" fill="#3B7DF0" font-weight="700">14.2</text>
+<text x="111.19999999999999" y="2019.5" font-size="12" text-anchor="end" fill="#727B87">compact</text>
+<rect x="121.2" y="2010" width="216.4" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="343.6" y="2019.5" font-size="12" fill="#3B7DF0" font-weight="700">10.7</text>
+<line x1="496.0" y1="1596.5" x2="932.0" y2="1596.5" stroke="#8B949E" stroke-opacity="0.35"/>
+<text x="496.0" y="1618" font-size="13" font-weight="700" fill="#727B87">ops.c lru_move</text>
+<text x="496.0" y="1635" font-size="12" fill="#727B87">mutator cost of one list move</text>
+<line x1="589.2" y1="1648" x2="589.2" y2="2025" stroke="#8B949E" stroke-opacity="0.5"/>
+<text x="589.2" y="2040" font-size="11" text-anchor="middle" fill="#727B87">0</text>
+<line x1="665.2" y1="1648" x2="665.2" y2="2025" stroke="#8B949E" stroke-opacity="0.2"/>
+<text x="665.2" y="2040" font-size="11" text-anchor="middle" fill="#727B87">20</text>
+<line x1="741.2" y1="1648" x2="741.2" y2="2025" stroke="#8B949E" stroke-opacity="0.2"/>
+<text x="741.2" y="2040" font-size="11" text-anchor="middle" fill="#727B87">40</text>
+<line x1="817.2" y1="1648" x2="817.2" y2="2025" stroke="#8B949E" stroke-opacity="0.2"/>
+<text x="817.2" y="2040" font-size="11" text-anchor="middle" fill="#727B87">60</text>
+<line x1="893.2" y1="1648" x2="893.2" y2="2025" stroke="#8B949E" stroke-opacity="0.2"/>
+<text x="893.2" y="2040" font-size="11" text-anchor="middle" fill="#727B87">80</text>
+<text x="741.2" y="2059" font-size="11" text-anchor="middle" fill="#727B87">nanoseconds per operation</text>
+<text x="496.0" y="1665" font-size="11" font-weight="700" fill="#727B87">C reference</text>
+<text x="579.2" y="1681.5" font-size="12" text-anchor="end" fill="#727B87">rc</text>
+<rect x="589.2" y="1672" width="104.0" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="699.2" y="1681.5" font-size="12" fill="#3B7DF0" font-weight="700">27.4</text>
+<text x="579.2" y="1697.5" font-size="12" text-anchor="end" fill="#727B87">perceus</text>
+<rect x="589.2" y="1688" width="110.4" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="705.6" y="1697.5" font-size="12" fill="#3B7DF0" font-weight="700">29.0</text>
+<text x="579.2" y="1713.5" font-size="12" text-anchor="end" fill="#727B87">incremental</text>
+<rect x="589.2" y="1704" width="110.1" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="705.3" y="1713.5" font-size="12" fill="#3B7DF0" font-weight="700">29.0</text>
+<text x="496.0" y="1735" font-size="11" font-weight="700" fill="#727B87">Zig port</text>
+<text x="579.2" y="1751.5" font-size="12" text-anchor="end" fill="#727B87">rc</text>
+<rect x="589.2" y="1742" width="101.5" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="696.7" y="1751.5" font-size="12" fill="#3B7DF0" font-weight="700">26.7</text>
+<text x="579.2" y="1767.5" font-size="12" text-anchor="end" fill="#727B87">perceus</text>
+<rect x="589.2" y="1758" width="100.6" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="695.8" y="1767.5" font-size="12" fill="#3B7DF0" font-weight="700">26.5</text>
+<text x="579.2" y="1783.5" font-size="12" text-anchor="end" fill="#727B87">incremental</text>
+<rect x="589.2" y="1774" width="98.2" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="693.4" y="1783.5" font-size="12" fill="#3B7DF0" font-weight="700">25.8</text>
+<text x="579.2" y="1799.5" font-size="12" text-anchor="end" fill="#727B87">epoch</text>
+<rect x="589.2" y="1790" width="301.5" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="896.7" y="1799.5" font-size="12" fill="#3B7DF0" font-weight="700">79.3</text>
+<text x="579.2" y="1815.5" font-size="12" text-anchor="end" fill="#727B87">compact</text>
+<rect x="589.2" y="1806" width="100.7" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="695.9" y="1815.5" font-size="12" fill="#3B7DF0" font-weight="700">26.5</text>
+<text x="496.0" y="1837" font-size="11" font-weight="700" fill="#727B87">Zig port · -Dpool</text>
+<text x="579.2" y="1853.5" font-size="12" text-anchor="end" fill="#727B87">rc</text>
+<rect x="589.2" y="1844" width="101.9" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="697.1" y="1853.5" font-size="12" fill="#3B7DF0" font-weight="700">26.8</text>
+<text x="579.2" y="1869.5" font-size="12" text-anchor="end" fill="#727B87">perceus</text>
+<rect x="589.2" y="1860" width="98.7" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="693.9" y="1869.5" font-size="12" fill="#3B7DF0" font-weight="700">26.0</text>
+<text x="579.2" y="1885.5" font-size="12" text-anchor="end" fill="#727B87">incremental</text>
+<rect x="589.2" y="1876" width="97.6" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="692.8" y="1885.5" font-size="12" fill="#3B7DF0" font-weight="700">25.7</text>
+<text x="579.2" y="1901.5" font-size="12" text-anchor="end" fill="#727B87">epoch</text>
+<rect x="589.2" y="1892" width="273.4" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="868.6" y="1901.5" font-size="12" fill="#3B7DF0" font-weight="700">71.9</text>
+<text x="579.2" y="1917.5" font-size="12" text-anchor="end" fill="#727B87">compact</text>
+<rect x="589.2" y="1908" width="98.7" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="693.9" y="1917.5" font-size="12" fill="#3B7DF0" font-weight="700">26.0</text>
+<text x="496.0" y="1939" font-size="11" font-weight="700" fill="#727B87">Zig port · -Dplain-malloc</text>
+<text x="579.2" y="1955.5" font-size="12" text-anchor="end" fill="#727B87">rc</text>
+<rect x="589.2" y="1946" width="103.2" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="698.4" y="1955.5" font-size="12" fill="#3B7DF0" font-weight="700">27.2</text>
+<text x="579.2" y="1971.5" font-size="12" text-anchor="end" fill="#727B87">perceus</text>
+<rect x="589.2" y="1962" width="99.7" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="694.9" y="1971.5" font-size="12" fill="#3B7DF0" font-weight="700">26.2</text>
+<text x="579.2" y="1987.5" font-size="12" text-anchor="end" fill="#727B87">incremental</text>
+<rect x="589.2" y="1978" width="99.7" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="694.9" y="1987.5" font-size="12" fill="#3B7DF0" font-weight="700">26.2</text>
+<text x="579.2" y="2003.5" font-size="12" text-anchor="end" fill="#727B87">epoch</text>
+<rect x="589.2" y="1994" width="277.5" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="872.7" y="2003.5" font-size="12" fill="#3B7DF0" font-weight="700">73.0</text>
+<text x="579.2" y="2019.5" font-size="12" text-anchor="end" fill="#727B87">compact</text>
+<rect x="589.2" y="2010" width="101.6" height="11" rx="1.5" fill="#3B7DF0"/>
+<text x="696.8" y="2019.5" font-size="12" fill="#3B7DF0" font-weight="700">26.7</text>
 </svg>
