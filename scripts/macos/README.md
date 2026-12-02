@@ -12,7 +12,7 @@ https://ziglang.org/download/
 - Release notes live at `https://ziglang.org/download/0.17.0/release-notes.html` (0.17.1 points there)
 - `master` is **0.18.0-dev** — do not use it; call it a dev build if you do
 
-Frozen C collector sources stay at SHA `21f34a960f8b56d1dcdf1ab55b8e5e14e4e8ff31`.
+The pre-port C baseline measurements in `artifacts/c-baseline/` were recorded at SHA `21f34a960f8b56d1dcdf1ab55b8e5e14e4e8ff31` before later C edits.
 This host stub is not a collector edit.
 
 ## Commands (from repo root, on the Mac)

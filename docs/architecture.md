@@ -6,15 +6,18 @@ This document explains how memory is managed in programs compiled by the ZKotlin
 ## 1. Layers
 
 ```
-generated code (NativeBackend.kt)   inlined retain/release fast paths, Perceus drop/reuse, stack allocation
+generated code (ZKotlin NativeBackend.kt)   inlined retain/release fast paths, Perceus drop/reuse, stack allocation
         |  calls only kxgc.h
-runtime (compiler/runtime/runtime.c) strings, ArrayList, HashMap, arrays, exceptions, exit hook
+runtime (ZKotlin compiler/runtime/runtime.c) strings, ArrayList, HashMap, arrays, exceptions, exit hook
         |  calls only kxgc.h
-memory manager (compiler/gc/<name>/gc.c)   allocation regions, slow paths, cycle collection, statistics
+memory manager (<name>/gc.c or src/<name>.zig)   allocation regions, slow paths, cycle collection, statistics
 ```
 
-The driver compiles the runtime, the selected `gc.c` and the program in one `clang -O3 -flto`
-invocation, so slow paths can be inlined across the boundary and the abstraction costs nothing.
+This repository holds the memory manager. The runtime and the code generator live in
+[pyrlyn/zkotlin](https://github.com/pyrlyn/zkotlin). With `--gc-runtime=c`, `zkotlinc` compiles the
+runtime, the selected `<name>/gc.c` and the program in one `clang -O3 -flto` invocation, so slow
+paths can be inlined across the boundary. With `--gc-runtime=zig` (ZKotlin's default) it links
+`libgc-<name>.a` from `zig build gc-libs`.
 
 ## 2. Object layout
 
@@ -346,8 +349,8 @@ The unit test `gc_unit.c`
 
 | variable | effect |
 |---|---|
-| `ZKOTLIN_GC` | compile time: default for `--gc` |
-| `ZKOTLIN_GC_DIR` | compile time: directory with implementations (default `<runtime>/../gc`) |
+| `ZKOTLIN_GC` | compile time: default for `--gc` (unset: ZKotlin's native default is `epoch`) |
+| `ZKOTLIN_GC_DIR` | compile time: directory with C implementations (`zkotlinc`; if unset, it looks in its own tree, `native/gc/c` relative to the runtime) |
 | `KX_GC_STATS=1` | run time: print `gc-stats: gc=... collections=... reclaimed=... pause_total=... pause_max=...` (ms) at exit |
 | `KX_GC_BUDGET_US` | run time, `incremental` only: per-step budget in microseconds (default 500) |
 | `KX_GC_FREE_BUDGET_US` | run time, `epoch` only: time per epoch boundary for freeing returned objects (default half of `KX_GC_TARGET_PAUSE_US`: 1500; Zig port: a quarter of its 1000, 250) |
@@ -359,22 +362,34 @@ The unit test `gc_unit.c`
 | `KX_GC_EARLY_SCAN_PER_MEMBER` | run time, C `epoch` only: early validation also scans at most this many queued entries per batch member (default 2; 0: no such bound), so the scan costs no more than the member set it is checked against: a whole queue scanned for each small batch was most of the collector's time (kt live_heap_churn 0.31 -> 0.20 s) |
 | `KX_GC_DEBUG=1` | run time, `epoch` only: print epoch/detection/validation counters at each full collection |
 
+`ZKOTLIN_GC` and `ZKOTLIN_GC_DIR` are the names `zkotlinc` reads. The deprecated `NEWKOTLIN_GC` and
+`NEWKOTLIN_GC_DIR` names (and `NEWKOTLIN_BDWGC_DIR` for the Boehm benchmark helper) are still used
+when the corresponding `ZKOTLIN_` name is unset or empty. C `epoch` also reads further `KX_GC_*`
+knobs; see `epoch/gc.c`.
+
 ## 9. Adding an implementation
 
-1. Create `compiler/gc/<name>/gc.c` implementing every function of `kxgc.h`. RC implementations include
-   `common/regions.inc`; cycle collectors add `common/object.inc` and `common/trial_deletion.inc`.
-2. Add `compiler/gc/<name>/caps` listing what tests may expect: `cycles` (reclaims cycles), `precise`
+1. Create `<name>/gc.c` (C) or `src/<name>.zig` (Zig) implementing every function of `kxgc.h`. RC
+   implementations include `common/regions.inc`; cycle collectors add `common/object.inc` and
+   `common/trial_deletion.inc`.
+2. Add `<name>/caps` listing what tests may expect: `cycles` (reclaims cycles), `precise`
    (zero live objects under `--leak-check`), `asan` (works under ASan), `deferred` (generated code logs RC
    operations on traced objects through `rt_gc_log_inc`/`rt_gc_log_dec`/`rt_gc_write_barrier`).
-3. If it needs extra clang flags, add an executable `config.sh` that prints them.
-4. Run `compiler/gc/tests/run.sh` (picks it up automatically) and the benchmarks below.
+3. If a C implementation needs extra clang flags, add an executable `<name>/config.sh` that prints them.
+4. Run `zig build test` for the Zig collectors. C-interface and Kotlin-program tests under `tests/`
+   need a ZKotlin checkout (`zkotlinc` and `runtime.c`); see [`../README.md`](../README.md#tests) and
+   the benchmarks below.
 
 ## 10. Testing and benchmarking
 
-- `compiler/test.sh`: everything, including leak tests and `compiler/gc/tests/run.sh`.
-- `GCS="default incremental" compiler/gc/tests/run.sh`: GC unit tests (-O1/-O3), Kotlin tests, leak-check
-  and ASan per implementation. Tests marked `// gc-needs: cycles` are skipped without the `cycles` cap.
-- `bench/gc/compare.sh default incremental`: full KotlinX suite per GC, interleaved over `ROUNDS` rounds (median).
-- `bench/gc/micro.sh default incremental`: GC microbenchmarks (time, peak RSS, pauses).
-- Results are appended, one file per benchmark, under `bench/results/` (see
-  [`bench/gc/README.md`](../../../bench/gc/README.md)).
+- `zig build test` at the repository root: native Zig collectors (`tests/native`), including the
+  `-Dleakcheck`, `-Dpool` and `-Dplain-malloc` allocation modes used in CI.
+- C-interface and Kotlin-program tests live under `tests/` (`tests/archive`, `tests/kt`,
+  `tests/epoch`, `tests/incremental`, and the C-via-Zig harness in [`tests/zig`](../tests/zig/README.md)).
+  They need a ZKotlin checkout (`zkotlinc` and `runtime.c`). `GCS="perceus incremental"` limits the
+  C/Kotlin set. Tests marked `// gc-needs: cycles` are skipped without the `cycles` cap. Some of those
+  scripts still contain pre-extraction path strings (`compiler/gc`, `compiler/runtime`, `compiler/build`).
+- In this repository, native benches are `zig build bench` and [`../bench/perf/`](../bench/perf/README.md).
+  Kotlin / end-to-end scripts (`bench/compare.sh`, `bench/micro.sh`, `bench/zig`) also need a ZKotlin
+  checkout; see [`../bench/README.md`](../bench/README.md).
+- Results are appended, one file per benchmark, under `bench/results/`.

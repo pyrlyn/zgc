@@ -3,7 +3,7 @@
 Zig **0.17.1** (official latest 0.17 stable, 2026-11-02,
 https://ziglang.org/download/). `master` is **0.18.0-dev** — do not use it.
 
-Frozen C collector SHA: `21f34a960f8b56d1dcdf1ab55b8e5e14e4e8ff31`.
+The pre-port C baseline measurements in [`artifacts/c-baseline/`](../artifacts/c-baseline/) were recorded at SHA `21f34a960f8b56d1dcdf1ab55b8e5e14e4e8ff31` before later C edits.
 
 ## Layout
 
@@ -41,8 +41,8 @@ artifacts/zig-bench/         Linux VM Zig measurements (not Mac)
 artifacts/macos-local/       local Mac destination + runner-reported C medians
 ```
 
-Original C files stay as the immutable reference. They are not compiled by
-`build.zig`. The Zig collectors export the same `kxgc.h` functions.
+C implementations live in `<name>/gc.c` and are not compiled by the root `build.zig`. They have been
+updated since the pre-port baseline above. The Zig collectors export the same `kxgc.h` functions.
 
 ## Build / test / bench
 
