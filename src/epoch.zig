@@ -20,7 +20,9 @@ pub const caps = .{ .cycles = true, .precise = true, .asan = true, .deferred = t
 
 const PAGE_SHIFT = 16;
 const PAGE: usize = 1 << PAGE_SHIFT;
-const PAGE_BITS_LOG = 31;
+// 48-bit addresses, as in epoch/gc.c (PAGE_VA_BITS). Both once covered only 47 bits, the x86_64 and
+// macOS user space, but Linux aarch64 maps user memory just below 2^48: every slab panicked there.
+const PAGE_BITS_LOG = 32;
 // Keep at least sixteen objects in a 64 KiB slab. Previously every object
 // above 256 bytes took a whole 64 KiB block, including ordinary 512-byte nodes.
 // Preserve 8-byte classes through 256 bytes; use 64-byte steps above that to

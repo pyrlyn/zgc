@@ -255,8 +255,9 @@ Program exit does not drain the queue: the process exits and the OS reclaims the
 inspect the heap at exit drain it stop-the-world first: `--leak-check`, `--alloc malloc` (ASan and
 macOS `leaks` builds), or any build with `KX_GC_EXIT_DRAIN=1`.
 
-Traced objects use 64 KiB-aligned size-class slabs registered in a page bitmap (one bit per 64 KiB page,
-256 MiB of lazily touched virtual memory), so the collector recognizes traced pointers without
+Traced objects use 64 KiB-aligned size-class slabs registered in a page bitmap (one bit per 64 KiB page of
+the 48-bit user address space: 512 MiB of lazily touched virtual memory; Linux aarch64 maps user memory
+above 2^47, an address at or above 2^48 panics), so the collector recognizes traced pointers without
 dereferencing them (acyclic objects may be freed concurrently). The unit test `gc_unit.c`
 (immediate-RC protocol) is skipped for `deferred` implementations.
 

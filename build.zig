@@ -161,6 +161,28 @@ pub fn build(b: *std.Build) void {
     run_regions_unit.has_side_effects = true;
     test_step.dependOn(&run_regions_unit.step);
 
+    // The C epoch collector's address bookkeeping (page bitmap, slab directory) at heap addresses above
+    // 2^47, where Linux aarch64 maps user memory. The test includes epoch/gc.c, so it needs the standalone
+    // runtime stub; epoch has background threads, so it is not built for wasm.
+    if (!is_wasm and (only == null or std.mem.eql(u8, only.?, "epoch"))) {
+        const epoch_c_va = b.addExecutable(.{
+            .name = "gc-test-epoch-c-address-space",
+            .root_module = b.createModule(.{
+                .target = target,
+                .optimize = optimize,
+                .link_libc = true,
+            }),
+        });
+        epoch_c_va.root_module.addCSourceFiles(.{
+            .files = &.{ "tests/native/epoch_c_address_space.c", "artifacts/c-baseline/host/kx_runtime_host.c" },
+            .flags = &.{ "-std=gnu11", "-I." },
+        });
+        epoch_c_va.root_module.addIncludePath(b.path("."));
+        const run_epoch_c_va = b.addRunArtifact(epoch_c_va);
+        run_epoch_c_va.has_side_effects = true;
+        test_step.dependOn(&run_epoch_c_va.step);
+    }
+
     var first_lib: ?*std.Build.Step.Compile = null;
 
     for (all_gcs) |g| {
