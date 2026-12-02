@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Summary tables and SVG bar charts (stdlib only) from bench/workloads/run.py raw.jsonl.
+"""Summary tables (stdlib only) and SVG + PNG charts from bench/workloads/run.py raw.jsonl.
 
   report.py RAW_JSONL OUT_DIR
 
 Writes summary.csv, summary.json, tables.md and then the charts, by calling
-docs/benchmarks/charts/zgc_charts.py (shared Pyrlyn chart style, SVG + PNG). Per group (vs-boehm: main
+docs/benchmarks/charts/zgc_charts.py (pyrlyn-charts library, SVG + PNG; install it with
+`python3 -m pip install -r docs/benchmarks/charts/requirements.txt`). Per group (vs-boehm: main
 collectors and Boehm; collectors: every zgc configuration, no Boehm), three charts:
   <group>-throughput-latency  kernel time per case (lower is better) + ns per operation (ops.c)
   <group>-memory              peak RSS (wait4) and average RSS (sampled) per case

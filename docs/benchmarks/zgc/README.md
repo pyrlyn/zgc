@@ -58,8 +58,10 @@ zgc vs Boehm: [throughput and latency](vs-boehm-throughput-latency.svg), [memory
 
 Each chart also has a PNG with the same name. They are drawn by
 [`charts/zgc_charts.py`](../charts/zgc_charts.py) from `summary.json` with the shared
-[`charts/pyrlyn_style.py`](../charts/pyrlyn_style.py) (Python standard library only). Regenerate them with
-`python3 docs/benchmarks/charts/zgc_charts.py` (`report.py` calls it too). The SVG is always written; the
+[pyrlyn-charts](https://github.com/pyrlyn/benchcharts) library (Python standard library only). Install it
+with `python3 -m pip install -r docs/benchmarks/charts/requirements.txt` and regenerate them with
+`python3 docs/benchmarks/charts/zgc_charts.py` (`report.py` calls it too). CI regenerates the SVGs and fails
+if they differ from the committed ones. The SVG is always written; the
 PNG needs Chrome or Chromium, `rsvg-convert`, `resvg` or `cairosvg`, and is skipped with a warning if none is
 installed. Accent blue is zgc, gray is Boehm GC.
 
