@@ -5,7 +5,8 @@
 
 DIR holds workloads.<config> and ops.<config> binaries plus configs.json: {config: {"env": {...}}}.
 Per (case, config): one warm-up, then --runs timed runs interleaved over configs (KX_GC_STATS=1: time from
-the program's nanos=, peak RSS from wait4 ru_maxrss, gc-stats line), then one extra run sampled every
+the program's nanos=, peak RSS from the program's own VmHWM (wait4 ru_maxrss kept as wait4_maxrss: it includes
+this runner's memory from before exec), gc-stats line), then one extra run sampled every
 SAMPLE_S for the average RSS (kept out of the timed runs so the sampler does not steal a core).
 Writes raw.jsonl (one line per run) and summary.json / summary.csv (medians).
 """
@@ -62,6 +63,8 @@ def parse(out, err):
     rec = {}
     m = re.search(r"checksum=(-?\d+) nanos=(\d+)", out)
     if m: rec["checksum"] = int(m.group(1)); rec["time_ms"] = int(m.group(2)) / 1e6
+    m = re.search(r"vmhwm_kib=(\d+)", out)
+    if m: rec["vmhwm"] = int(m.group(1)) * 1024
     for line in err.splitlines():
         if line.startswith("gc-stats:"):
             for k, v in STATS_RE.findall(line):
@@ -101,10 +104,11 @@ def main():
                 if f"{c}:{case}" in skip: continue
                 code, out, err, peak = peak_rss_run([os.path.join(a.bin_dir, f"workloads.{c}"), case], env_of(c))
                 rec = {"kind": "workload", "case": case, "config": c, "round": rnd, "warmup": rnd == 0,
-                       "exit": code, "peak_rss": peak, **parse(out, err)}
+                       "exit": code, "wait4_maxrss": peak, **parse(out, err)}
+                rec["peak_rss"] = rec.get("vmhwm", peak)
                 if code != 0: rec["stderr"] = err[-2000:]
                 log(rec)
-                print(case, c, rnd, rec.get("time_ms"), round(peak / 2**20, 1), rec.get("pause_max"), "exit", code, flush=True)
+                print(case, c, rnd, rec.get("time_ms"), round(rec["peak_rss"] / 2**20, 1), rec.get("pause_max"), "exit", code, flush=True)
         for c in names:
             if f"{c}:{case}" in skip: continue
             code, out, err, samples = run_once([os.path.join(a.bin_dir, f"workloads.{c}"), case], env_of(c, False), sample=True)
@@ -120,7 +124,7 @@ def main():
             exe = os.path.join(a.bin_dir, f"ops.{c}")
             if not os.path.exists(exe) or f"{c}:ops" in skip: continue
             code, out, err, peak = peak_rss_run([exe, str(a.ops_n)], env_of(c))
-            rec = {"kind": "ops", "config": c, "round": rnd, "exit": code, "peak_rss": peak}
+            rec = {"kind": "ops", "config": c, "round": rnd, "exit": code, "wait4_maxrss": peak}
             for line in out.splitlines():
                 f = line.split()
                 if len(f) == 3:

@@ -18,7 +18,7 @@ CASE_ALLOCS = {  # objects allocated per case (for allocations/s)
     "live_heap_churn": 4_200_000, "big_live_churn": 6_000_000, "huge_live_churn": 14_000_000,
     "wide_graph_churn": 14_000_000,
 }
-VS_BOEHM = ["c-epoch", "c-perceus", "c-incremental", "c-rc", "zig-compact", "c-boehm"]
+VS_BOEHM = ["zig-epoch", "c-perceus", "c-incremental", "c-rc", "zig-compact", "c-epoch", "c-boehm"]  # c-epoch only if it ran
 COLORS = ["#2563eb", "#f59e0b", "#10b981", "#ef4444", "#8b5cf6", "#64748b", "#0ea5e9", "#d946ef",
           "#84cc16", "#f97316", "#14b8a6", "#a3a3a3", "#e11d48", "#4f46e5", "#ca8a04", "#059669",
           "#7c3aed", "#db2777", "#0891b2", "#65a30d", "#9333ea"]
@@ -40,6 +40,7 @@ def summarize(raw):
     rows = []
     for (case, cfg), rs in w.items():
         t = med([r.get("time_ms") for r in rs])
+        nostats = cfg.startswith("zig-compact")   # compact keeps no statistics (docs): pauses unknown, not 0
         rows.append({
             "case": case, "config": cfg, "runs": len(rs), "time_ms": t,
             "time_min_ms": min(r["time_ms"] for r in rs), "time_max_ms": max(r["time_ms"] for r in rs),
@@ -48,14 +49,14 @@ def summarize(raw):
             "peak_rss_mib": med([r["peak_rss"] for r in rs]) / MIB,
             "avg_rss_mib": (s[(case, cfg)]["avg_rss"] / MIB) if (case, cfg) in s and s[(case, cfg)]["avg_rss"] else None,
             "rss_samples": s.get((case, cfg), {}).get("samples"),
-            "pause_max_ms": med([r.get("pause_max") for r in rs]), "pause_p99_ms": med([r.get("pause_p99") for r in rs]),
-            "pause_p50_ms": med([r.get("pause_p50") for r in rs]), "pause_total_ms": med([r.get("pause_total") for r in rs]),
-            "collections": med([r.get("collections") for r in rs]),
+            "pause_max_ms": None if nostats else med([r.get("pause_max") for r in rs]), "pause_p99_ms": None if nostats else med([r.get("pause_p99") for r in rs]),
+            "pause_p50_ms": None if nostats else med([r.get("pause_p50") for r in rs]), "pause_total_ms": None if nostats else med([r.get("pause_total") for r in rs]),
+            "collections": None if nostats else med([r.get("collections") for r in rs]),
             "checksum": rs[0].get("checksum"), "load_max": max(float(r["loadavg"]) for r in rs),
         })
     oprows = []
     for cfg, rs in ops.items():
-        d = {"config": cfg, "rounds": len(rs), "peak_rss_mib": med([r["peak_rss"] for r in rs]) / MIB}
+        d = {"config": cfg, "rounds": len(rs)}
         for k in ("ns_rc_pair", "ns_field_store", "ns_alloc_drop", "ns_lru_move", "pause_ms_total", "pause_max", "pause_p99"):
             d[k] = med([r.get(k) for r in rs])
         oprows.append(d)
@@ -141,10 +142,10 @@ def main():
             rt = f"{r['time_ms'] / b['time_ms']:.2f}x" if b else "—"
             rr = f"{r['peak_rss_mib'] / b['peak_rss_mib']:.2f}x" if b else "—"
             md.append(f"| {c} | {fmt(r['time_ms'], 1)} | {fmt(r['mallocs_per_s'] / 1e6, 1)}M | {fmt(r['peak_rss_mib'], 1)} | {fmt(r['avg_rss_mib'], 1)} | {fmt(r['pause_max_ms'], 3)} | {fmt(r['pause_p99_ms'], 3)} | {rt} | {rr} |")
-    md.append("\n### ops.c (ns per operation, median)\n\n| config | rc_pair | field_store | alloc_drop | lru_move | peak RSS MiB | GC pause total ms |\n|---|---:|---:|---:|---:|---:|---:|")
+    md.append("\n### ops.c (ns per operation, median)\n\n| config | rc_pair | field_store | alloc_drop | lru_move | GC pause total ms |\n|---|---:|---:|---:|---:|---:|")
     for c in allcfg:
         r = opby.get(c)
-        if r: md.append(f"| {c} | {fmt(r['ns_rc_pair'])} | {fmt(r['ns_field_store'])} | {fmt(r['ns_alloc_drop'])} | {fmt(r['ns_lru_move'])} | {fmt(r['peak_rss_mib'], 1)} | {fmt(r['pause_ms_total'], 1)} |")
+        if r: md.append(f"| {c} | {fmt(r['ns_rc_pair'])} | {fmt(r['ns_field_store'])} | {fmt(r['ns_alloc_drop'])} | {fmt(r['ns_lru_move'])} | {fmt(r['pause_ms_total'], 1)} |")
     if bad:
         md.append("\n### Failed runs\n")
         for r in bad: md.append(f"- {r.get('kind')} {r.get('case', '')} {r.get('config')}: exit {r.get('exit')}")

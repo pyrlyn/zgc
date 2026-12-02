@@ -174,5 +174,12 @@ int main(int argc, char **argv) {
     else { fprintf(stderr, "unknown case '%s'\n", c); return 2; }
     int64_t t1 = rt_nanos();
     printf("checksum=%lld nanos=%lld\n", (long long)s, (long long)(t1 - t0));
+#ifdef __linux__
+    /* Peak RSS of this process image (VmHWM is reset by exec, unlike the parent's wait4 ru_maxrss, which
+     * also counts the forking runner's memory before exec). */
+    FILE *f = fopen("/proc/self/status", "r"); char line[256];
+    while (f && fgets(line, sizeof line, f)) if (!strncmp(line, "VmHWM:", 6)) printf("vmhwm_kib=%lld\n", atoll(line + 6));
+    if (f) fclose(f);
+#endif
     return 0;
 }
