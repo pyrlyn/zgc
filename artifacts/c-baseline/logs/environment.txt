@@ -18,4 +18,4 @@ ops_N=4000000
 ops_rounds=5
 gcs=perceus incremental epoch rc
 host_runtime=/tmp/c-baseline/kx_runtime_host.c
-note=KotlinX newkotlinc Kotlin benches (micro.sh/compare.sh) are not run: no newkotlinc in this repo
+note=ZKotlin newkotlinc Kotlin benches (micro.sh/compare.sh) are not run: no newkotlinc in this repo

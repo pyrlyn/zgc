@@ -60,7 +60,7 @@ compile_unit() {
 compile_trav() {
   local g="$1" o="$2" testdef=""
   [ "$g" = incremental ] && testdef=-DTEST_INCREMENTAL
-  # traversal.c includes ../../perceus/gc.c (kotlinx layout). Copy like the VM runner.
+  # traversal.c includes ../../perceus/gc.c (ZKotlin layout). Copy like the VM runner.
   local tmp
   tmp=$(mktemp -d)
   cp "$ROOT/tests/archive/unit/traversal.c" "$tmp/traversal.c"

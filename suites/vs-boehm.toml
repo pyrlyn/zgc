@@ -1,0 +1,52 @@
+# zgc (Zig epoch, default mode) vs Boehm GC 8.2.12 on the C micro-benchmark ports.
+# Binaries come from bench/workloads/build.sh and are named workloads.<config>
+# under .tools/bench-bin/ (or $ZBMK_BIN_DIR). See docs/benchmarks/ZBMK.md.
+#
+# The existing bench/workloads/run.py harness and docs/benchmarks/zgc/ numbers stay
+# the published source until a zbmk campaign is committed.
+name = "vs-boehm"
+description = "Zig epoch (zgc) vs Boehm GC on the C micro-benchmark ports"
+profile = "server"
+
+[defaults]
+warmups = 1
+runs = 5
+timeout_ms = 180000
+
+[[runtimes]]
+name = "zgc"
+kind = "cli"
+command = ["../.tools/bench-bin/workloads.zig-epoch", "{args}"]
+version_args = []
+size_path = "../.tools/bench-bin/workloads.zig-epoch"
+
+[[runtimes]]
+name = "boehm"
+kind = "cli"
+command = ["../.tools/bench-bin/workloads.c-boehm", "{args}"]
+version_args = []
+size_path = "../.tools/bench-bin/workloads.c-boehm"
+
+[[benchmarks]]
+name = "alloc_throughput"
+args = ["alloc_throughput"]
+
+[[benchmarks]]
+name = "short_lived"
+args = ["short_lived"]
+
+[[benchmarks]]
+name = "cyclic_garbage"
+args = ["cyclic_garbage"]
+
+[[benchmarks]]
+name = "live_heap_churn"
+args = ["live_heap_churn"]
+
+[[benchmarks]]
+name = "big_live_churn"
+args = ["big_live_churn"]
+
+[[benchmarks]]
+name = "huge_live_churn"
+args = ["huge_live_churn"]

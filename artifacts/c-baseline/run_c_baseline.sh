@@ -1,6 +1,6 @@
 #!/bin/bash
 # Run original C collectors/tests/benches AS IS. Does not modify the repo.
-# Host-only: kx_runtime_host.c supplies Linux replacements for KotlinX runtime
+# Host-only: kx_runtime_host.c supplies Linux replacements for ZKotlin runtime
 # symbols (rt_nanos / rt_panic / rt_gc_note_pause / rt_rel_draining / ...).
 set -eu
 ROOT="${ROOT:-/workspace}"
@@ -36,7 +36,7 @@ GCS="${GCS:-perceus incremental epoch rc}"
   echo "ops_rounds=$ROUNDS"
   echo "gcs=$GCS"
   echo "host_runtime=$HERE/kx_runtime_host.c"
-  echo "note=KotlinX newkotlinc Kotlin benches (micro.sh/compare.sh) are not run: no newkotlinc in this repo"
+  echo "note=ZKotlin newkotlinc Kotlin benches (micro.sh/compare.sh) are not run: no newkotlinc in this repo"
 } | tee "$LOG/environment.txt"
 
 compile() {

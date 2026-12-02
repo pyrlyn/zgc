@@ -1,0 +1,402 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="1133" viewBox="0 0 960 1133" role="img" aria-label="zgc collectors and build modes: GC pauses" font-family="'IBM Plex Mono', 'JetBrains Mono', ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', 'Liberation Mono', monospace">
+<title>zgc collectors and build modes: GC pauses</title>
+<text x="32" y="40.0" font-size="10.5" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-weight="700" letter-spacing="0.8" fill="#3B7DF0">ZGC · BENCHMARKS</text>
+<text x="32" y="70.0" font-size="24" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-weight="700" fill="#727B87">zgc collectors and build modes: GC pauses</text>
+<text x="32" y="94.0" font-size="13" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" fill="#727B87">Lima VM zjit-bench (Ubuntu 26.04, aarch64, 2 vCPU, 4 GiB). Medians of timed runs; lower is better.</text>
+<rect x="32.5" y="114.5" width="54.9" height="26" rx="13" fill="none" stroke="#8B949E" stroke-opacity="0.4"/>
+<circle cx="50" cy="127" r="4.5" fill="#3B7DF0"/>
+<text x="62" y="131.2" font-size="12" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" fill="#727B87">zgc</text>
+<rect x="101.38" y="114.5" width="96.6" height="26" rx="13" fill="none" stroke="#8B949E" stroke-opacity="0.4"/>
+<rect x="113.63" y="122.75" width="10.5" height="8.5" rx="2.5" fill="#727B87" fill-opacity="0.16" stroke="#727B87" stroke-width="1.5"/>
+<text x="130.9" y="131.2" font-size="12" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" fill="#727B87">max pause</text>
+<rect x="206.01999999999998" y="114.5" width="96.6" height="26" rx="13" fill="none" stroke="#8B949E" stroke-opacity="0.4"/>
+<rect x="217.51999999999998" y="125" width="12" height="4" rx="2" fill="#727B87"/>
+<text x="235.5" y="131.2" font-size="12" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" fill="#727B87">p99 pause</text>
+<rect x="32.5" y="166.5" width="437.0" height="273" rx="12" fill="none" stroke="#8B949E" stroke-opacity="0.32"/>
+<text x="52.0" y="197.0" font-size="13" font-weight="700" fill="#727B87">alloc_throughput</text>
+<text x="52.0" y="216.0" font-size="10.5" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" letter-spacing="0.8" fill="#727B87">MAX / P99 PAUSE · LOWER IS BETTER</text>
+<text x="138.6" y="240.0" font-size="10.5" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" fill="#727B87">C reference</text>
+<text x="217.4" y="240.0" font-size="10.5" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" fill="#727B87">Zig port</text>
+<text x="296.3" y="240.0" font-size="10.5" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" fill="#727B87">-Dpool</text>
+<text x="375.1" y="240.0" font-size="10.5" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" fill="#727B87">-Dplain-malloc</text>
+<line x1="52.0" y1="248" x2="450.0" y2="248" stroke="#8B949E" stroke-opacity="0.3"/>
+<text x="52.0" y="267.0" font-size="11" fill="#727B87">rc</text>
+<text x="138.6" y="267.0" font-size="10.5" fill="#727B87">0/0</text>
+<rect x="139.35" y="272.75" width="0.5" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="138.6" y="274" width="2.0" height="4" rx="2" fill="#3B7DF0"/>
+<text x="217.4" y="267.0" font-size="10.5" fill="#727B87">0/0</text>
+<rect x="218.20" y="272.75" width="0.5" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="217.4" y="274" width="2.0" height="4" rx="2" fill="#3B7DF0"/>
+<text x="296.3" y="267.0" font-size="10.5" fill="#727B87">0/0</text>
+<rect x="297.05" y="272.75" width="0.5" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="296.3" y="274" width="2.0" height="4" rx="2" fill="#3B7DF0"/>
+<text x="375.1" y="267.0" font-size="10.5" fill="#727B87">0/0</text>
+<rect x="375.90" y="272.75" width="0.5" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="375.1" y="274" width="2.0" height="4" rx="2" fill="#3B7DF0"/>
+<text x="52.0" y="297.0" font-size="11" fill="#727B87">perceus</text>
+<text x="138.6" y="297.0" font-size="10.5" fill="#727B87">0/0</text>
+<rect x="139.35" y="302.75" width="0.5" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="138.6" y="304" width="2.0" height="4" rx="2" fill="#3B7DF0"/>
+<text x="217.4" y="297.0" font-size="10.5" fill="#727B87">0/0</text>
+<rect x="218.20" y="302.75" width="0.5" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="217.4" y="304" width="2.0" height="4" rx="2" fill="#3B7DF0"/>
+<text x="296.3" y="297.0" font-size="10.5" fill="#727B87">0/0</text>
+<rect x="297.05" y="302.75" width="0.5" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="296.3" y="304" width="2.0" height="4" rx="2" fill="#3B7DF0"/>
+<text x="375.1" y="297.0" font-size="10.5" fill="#727B87">0/0</text>
+<rect x="375.90" y="302.75" width="0.5" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="375.1" y="304" width="2.0" height="4" rx="2" fill="#3B7DF0"/>
+<text x="52.0" y="327.0" font-size="11" fill="#727B87">incremental</text>
+<text x="138.6" y="327.0" font-size="10.5" fill="#727B87">0/0</text>
+<rect x="139.35" y="332.75" width="0.5" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="138.6" y="334" width="2.0" height="4" rx="2" fill="#3B7DF0"/>
+<text x="217.4" y="327.0" font-size="10.5" fill="#727B87">0/0</text>
+<rect x="218.20" y="332.75" width="0.5" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="217.4" y="334" width="2.0" height="4" rx="2" fill="#3B7DF0"/>
+<text x="296.3" y="327.0" font-size="10.5" fill="#727B87">0/0</text>
+<rect x="297.05" y="332.75" width="0.5" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="296.3" y="334" width="2.0" height="4" rx="2" fill="#3B7DF0"/>
+<text x="375.1" y="327.0" font-size="10.5" fill="#727B87">0/0</text>
+<rect x="375.90" y="332.75" width="0.5" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="375.1" y="334" width="2.0" height="4" rx="2" fill="#3B7DF0"/>
+<text x="52.0" y="357.0" font-size="11" fill="#727B87">epoch</text>
+<text x="138.6" y="357.0" font-size="11" fill="#727B87" fill-opacity="0.6">–</text>
+<text x="217.4" y="357.0" font-size="10.5" fill="#727B87">186/186</text>
+<rect x="218.20" y="362.75" width="65.3" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="217.4" y="364" width="66.8" height="4" rx="2" fill="#3B7DF0"/>
+<text x="296.3" y="357.0" font-size="10.5" fill="#727B87">172/172</text>
+<rect x="297.05" y="362.75" width="60.3" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="296.3" y="364" width="61.8" height="4" rx="2" fill="#3B7DF0"/>
+<text x="375.1" y="357.0" font-size="10.5" fill="#727B87">175/175</text>
+<rect x="375.90" y="362.75" width="61.4" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="375.1" y="364" width="62.9" height="4" rx="2" fill="#3B7DF0"/>
+<text x="52.0" y="387.0" font-size="11" fill="#727B87">compact</text>
+<text x="138.6" y="387.0" font-size="11" fill="#727B87" fill-opacity="0.6">–</text>
+<text x="217.4" y="387.0" font-size="11" fill="#727B87">n/a</text>
+<text x="296.3" y="387.0" font-size="11" fill="#727B87">n/a</text>
+<text x="375.1" y="387.0" font-size="11" fill="#727B87">n/a</text>
+<text x="52.0" y="418.0" font-size="10.5" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" fill="#727B87">Full bar = 186 microseconds</text>
+<rect x="490.5" y="166.5" width="437.0" height="273" rx="12" fill="none" stroke="#8B949E" stroke-opacity="0.32"/>
+<text x="510.0" y="197.0" font-size="13" font-weight="700" fill="#727B87">short_lived</text>
+<text x="510.0" y="216.0" font-size="10.5" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" letter-spacing="0.8" fill="#727B87">MAX / P99 PAUSE · LOWER IS BETTER</text>
+<text x="596.6" y="240.0" font-size="10.5" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" fill="#727B87">C reference</text>
+<text x="675.5" y="240.0" font-size="10.5" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" fill="#727B87">Zig port</text>
+<text x="754.3" y="240.0" font-size="10.5" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" fill="#727B87">-Dpool</text>
+<text x="833.1" y="240.0" font-size="10.5" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" fill="#727B87">-Dplain-malloc</text>
+<line x1="510.0" y1="248" x2="908.0" y2="248" stroke="#8B949E" stroke-opacity="0.3"/>
+<text x="510.0" y="267.0" font-size="11" fill="#727B87">rc</text>
+<text x="596.6" y="267.0" font-size="10.5" fill="#727B87">0/0</text>
+<rect x="597.35" y="272.75" width="0.5" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="596.6" y="274" width="2.0" height="4" rx="2" fill="#3B7DF0"/>
+<text x="675.5" y="267.0" font-size="10.5" fill="#727B87">0/0</text>
+<rect x="676.20" y="272.75" width="0.5" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="675.5" y="274" width="2.0" height="4" rx="2" fill="#3B7DF0"/>
+<text x="754.3" y="267.0" font-size="10.5" fill="#727B87">0/0</text>
+<rect x="755.05" y="272.75" width="0.5" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="754.3" y="274" width="2.0" height="4" rx="2" fill="#3B7DF0"/>
+<text x="833.1" y="267.0" font-size="10.5" fill="#727B87">0/0</text>
+<rect x="833.90" y="272.75" width="0.5" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="833.1" y="274" width="2.0" height="4" rx="2" fill="#3B7DF0"/>
+<text x="510.0" y="297.0" font-size="11" fill="#727B87">perceus</text>
+<text x="596.6" y="297.0" font-size="10.5" fill="#727B87">0/0</text>
+<rect x="597.35" y="302.75" width="0.5" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="596.6" y="304" width="2.0" height="4" rx="2" fill="#3B7DF0"/>
+<text x="675.5" y="297.0" font-size="10.5" fill="#727B87">0/0</text>
+<rect x="676.20" y="302.75" width="0.5" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="675.5" y="304" width="2.0" height="4" rx="2" fill="#3B7DF0"/>
+<text x="754.3" y="297.0" font-size="10.5" fill="#727B87">0/0</text>
+<rect x="755.05" y="302.75" width="0.5" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="754.3" y="304" width="2.0" height="4" rx="2" fill="#3B7DF0"/>
+<text x="833.1" y="297.0" font-size="10.5" fill="#727B87">0/0</text>
+<rect x="833.90" y="302.75" width="0.5" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="833.1" y="304" width="2.0" height="4" rx="2" fill="#3B7DF0"/>
+<text x="510.0" y="327.0" font-size="11" fill="#727B87">incremental</text>
+<text x="596.6" y="327.0" font-size="10.5" fill="#727B87">0/0</text>
+<rect x="597.35" y="332.75" width="0.5" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="596.6" y="334" width="2.0" height="4" rx="2" fill="#3B7DF0"/>
+<text x="675.5" y="327.0" font-size="10.5" fill="#727B87">0/0</text>
+<rect x="676.20" y="332.75" width="0.5" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="675.5" y="334" width="2.0" height="4" rx="2" fill="#3B7DF0"/>
+<text x="754.3" y="327.0" font-size="10.5" fill="#727B87">0/0</text>
+<rect x="755.05" y="332.75" width="0.5" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="754.3" y="334" width="2.0" height="4" rx="2" fill="#3B7DF0"/>
+<text x="833.1" y="327.0" font-size="10.5" fill="#727B87">0/0</text>
+<rect x="833.90" y="332.75" width="0.5" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="833.1" y="334" width="2.0" height="4" rx="2" fill="#3B7DF0"/>
+<text x="510.0" y="357.0" font-size="11" fill="#727B87">epoch</text>
+<text x="596.6" y="357.0" font-size="11" fill="#727B87" fill-opacity="0.6">–</text>
+<text x="675.5" y="357.0" font-size="10.5" fill="#727B87">192/192</text>
+<rect x="676.20" y="362.75" width="63.0" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="675.5" y="364" width="64.5" height="4" rx="2" fill="#3B7DF0"/>
+<text x="754.3" y="357.0" font-size="10.5" fill="#727B87">185/185</text>
+<rect x="755.05" y="362.75" width="60.6" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="754.3" y="364" width="62.1" height="4" rx="2" fill="#3B7DF0"/>
+<text x="833.1" y="357.0" font-size="10.5" fill="#727B87">199/199</text>
+<rect x="833.90" y="362.75" width="65.3" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="833.1" y="364" width="66.8" height="4" rx="2" fill="#3B7DF0"/>
+<text x="510.0" y="387.0" font-size="11" fill="#727B87">compact</text>
+<text x="596.6" y="387.0" font-size="11" fill="#727B87" fill-opacity="0.6">–</text>
+<text x="675.5" y="387.0" font-size="11" fill="#727B87">n/a</text>
+<text x="754.3" y="387.0" font-size="11" fill="#727B87">n/a</text>
+<text x="833.1" y="387.0" font-size="11" fill="#727B87">n/a</text>
+<text x="510.0" y="418.0" font-size="10.5" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" fill="#727B87">Full bar = 199 microseconds</text>
+<rect x="32.5" y="460.5" width="437.0" height="273" rx="12" fill="none" stroke="#8B949E" stroke-opacity="0.32"/>
+<text x="52.0" y="491.0" font-size="13" font-weight="700" fill="#727B87">cyclic_garbage</text>
+<text x="52.0" y="510.0" font-size="10.5" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" letter-spacing="0.8" fill="#727B87">MAX / P99 PAUSE · LOWER IS BETTER</text>
+<text x="138.6" y="534.0" font-size="10.5" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" fill="#727B87">C reference</text>
+<text x="217.4" y="534.0" font-size="10.5" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" fill="#727B87">Zig port</text>
+<text x="296.3" y="534.0" font-size="10.5" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" fill="#727B87">-Dpool</text>
+<text x="375.1" y="534.0" font-size="10.5" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" fill="#727B87">-Dplain-malloc</text>
+<line x1="52.0" y1="542" x2="450.0" y2="542" stroke="#8B949E" stroke-opacity="0.3"/>
+<text x="52.0" y="561.0" font-size="11" fill="#727B87">rc</text>
+<text x="138.6" y="561.0" font-size="10.5" fill="#727B87">0/0</text>
+<rect x="139.35" y="566.75" width="0.5" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="138.6" y="568" width="2.0" height="4" rx="2" fill="#3B7DF0"/>
+<text x="217.4" y="561.0" font-size="10.5" fill="#727B87">0/0</text>
+<rect x="218.20" y="566.75" width="0.5" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="217.4" y="568" width="2.0" height="4" rx="2" fill="#3B7DF0"/>
+<text x="296.3" y="561.0" font-size="10.5" fill="#727B87">0/0</text>
+<rect x="297.05" y="566.75" width="0.5" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="296.3" y="568" width="2.0" height="4" rx="2" fill="#3B7DF0"/>
+<text x="375.1" y="561.0" font-size="10.5" fill="#727B87">0/0</text>
+<rect x="375.90" y="566.75" width="0.5" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="375.1" y="568" width="2.0" height="4" rx="2" fill="#3B7DF0"/>
+<text x="52.0" y="591.0" font-size="11" fill="#727B87">perceus</text>
+<text x="138.6" y="591.0" font-size="10.5" fill="#727B87">200/38.0</text>
+<rect x="139.35" y="596.75" width="35.0" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="138.6" y="598" width="6.9" height="4" rx="2" fill="#3B7DF0"/>
+<text x="217.4" y="591.0" font-size="10.5" fill="#727B87">100/38.0</text>
+<rect x="218.20" y="596.75" width="16.8" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="217.4" y="598" width="6.9" height="4" rx="2" fill="#3B7DF0"/>
+<text x="296.3" y="591.0" font-size="10.5" fill="#727B87">114/46.0</text>
+<rect x="297.05" y="596.75" width="19.3" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="296.3" y="598" width="8.4" height="4" rx="2" fill="#3B7DF0"/>
+<text x="375.1" y="591.0" font-size="10.5" fill="#727B87">366/74.0</text>
+<rect x="375.90" y="596.75" width="65.3" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="375.1" y="598" width="13.5" height="4" rx="2" fill="#3B7DF0"/>
+<text x="52.0" y="621.0" font-size="11" fill="#727B87">incremental</text>
+<text x="138.6" y="621.0" font-size="10.5" fill="#727B87">254/70.0</text>
+<rect x="139.35" y="626.75" width="44.9" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="138.6" y="628" width="12.8" height="4" rx="2" fill="#3B7DF0"/>
+<text x="217.4" y="621.0" font-size="10.5" fill="#727B87">135/82.0</text>
+<rect x="218.20" y="626.75" width="23.2" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="217.4" y="628" width="15.0" height="4" rx="2" fill="#3B7DF0"/>
+<text x="296.3" y="621.0" font-size="10.5" fill="#727B87">145/83.0</text>
+<rect x="297.05" y="626.75" width="25.0" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="296.3" y="628" width="15.2" height="4" rx="2" fill="#3B7DF0"/>
+<text x="375.1" y="621.0" font-size="10.5" fill="#727B87">185/109</text>
+<rect x="375.90" y="626.75" width="32.3" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="375.1" y="628" width="19.9" height="4" rx="2" fill="#3B7DF0"/>
+<text x="52.0" y="651.0" font-size="11" fill="#727B87">epoch</text>
+<text x="138.6" y="651.0" font-size="11" fill="#727B87" fill-opacity="0.6">–</text>
+<text x="217.4" y="651.0" font-size="10.5" fill="#727B87">180/37.0</text>
+<rect x="218.20" y="656.75" width="31.4" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="217.4" y="658" width="6.8" height="4" rx="2" fill="#3B7DF0"/>
+<text x="296.3" y="651.0" font-size="10.5" fill="#727B87">311/40.0</text>
+<rect x="297.05" y="656.75" width="55.3" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="296.3" y="658" width="7.3" height="4" rx="2" fill="#3B7DF0"/>
+<text x="375.1" y="651.0" font-size="10.5" fill="#727B87">175/57.0</text>
+<rect x="375.90" y="656.75" width="30.5" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="375.1" y="658" width="10.4" height="4" rx="2" fill="#3B7DF0"/>
+<text x="52.0" y="681.0" font-size="11" fill="#727B87">compact</text>
+<text x="138.6" y="681.0" font-size="11" fill="#727B87" fill-opacity="0.6">–</text>
+<text x="217.4" y="681.0" font-size="11" fill="#727B87">n/a</text>
+<text x="296.3" y="681.0" font-size="11" fill="#727B87">n/a</text>
+<text x="375.1" y="681.0" font-size="11" fill="#727B87">n/a</text>
+<text x="52.0" y="712.0" font-size="10.5" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" fill="#727B87">Full bar = 366 microseconds</text>
+<rect x="490.5" y="460.5" width="437.0" height="273" rx="12" fill="none" stroke="#8B949E" stroke-opacity="0.32"/>
+<text x="510.0" y="491.0" font-size="13" font-weight="700" fill="#727B87">live_heap_churn</text>
+<text x="510.0" y="510.0" font-size="10.5" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" letter-spacing="0.8" fill="#727B87">MAX / P99 PAUSE · LOWER IS BETTER</text>
+<text x="596.6" y="534.0" font-size="10.5" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" fill="#727B87">C reference</text>
+<text x="675.5" y="534.0" font-size="10.5" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" fill="#727B87">Zig port</text>
+<text x="754.3" y="534.0" font-size="10.5" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" fill="#727B87">-Dpool</text>
+<text x="833.1" y="534.0" font-size="10.5" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" fill="#727B87">-Dplain-malloc</text>
+<line x1="510.0" y1="542" x2="908.0" y2="542" stroke="#8B949E" stroke-opacity="0.3"/>
+<text x="510.0" y="561.0" font-size="11" fill="#727B87">rc</text>
+<text x="596.6" y="561.0" font-size="10.5" fill="#727B87">0/0</text>
+<rect x="597.35" y="566.75" width="0.5" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="596.6" y="568" width="2.0" height="4" rx="2" fill="#3B7DF0"/>
+<text x="675.5" y="561.0" font-size="10.5" fill="#727B87">0/0</text>
+<rect x="676.20" y="566.75" width="0.5" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="675.5" y="568" width="2.0" height="4" rx="2" fill="#3B7DF0"/>
+<text x="754.3" y="561.0" font-size="10.5" fill="#727B87">0/0</text>
+<rect x="755.05" y="566.75" width="0.5" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="754.3" y="568" width="2.0" height="4" rx="2" fill="#3B7DF0"/>
+<text x="833.1" y="561.0" font-size="10.5" fill="#727B87">0/0</text>
+<rect x="833.90" y="566.75" width="0.5" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="833.1" y="568" width="2.0" height="4" rx="2" fill="#3B7DF0"/>
+<text x="510.0" y="591.0" font-size="11" fill="#727B87">perceus</text>
+<text x="596.6" y="591.0" font-size="10.5" fill="#727B87">7.19/0.15</text>
+<rect x="597.35" y="596.75" width="40.6" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="596.6" y="598" width="2.0" height="4" rx="2" fill="#3B7DF0"/>
+<text x="675.5" y="591.0" font-size="10.5" fill="#727B87">5.31/0.095</text>
+<rect x="676.20" y="596.75" width="29.6" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="675.5" y="598" width="2.0" height="4" rx="2" fill="#3B7DF0"/>
+<text x="754.3" y="591.0" font-size="10.5" fill="#727B87">4.94/0.10</text>
+<rect x="755.05" y="596.75" width="27.4" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="754.3" y="598" width="2.0" height="4" rx="2" fill="#3B7DF0"/>
+<text x="833.1" y="591.0" font-size="10.5" fill="#727B87">10.4/0.27</text>
+<rect x="833.90" y="596.75" width="59.4" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="833.1" y="598" width="2.0" height="4" rx="2" fill="#3B7DF0"/>
+<text x="510.0" y="621.0" font-size="11" fill="#727B87">incremental</text>
+<text x="596.6" y="621.0" font-size="10.5" fill="#727B87">11.4/0.70</text>
+<rect x="597.35" y="626.75" width="65.3" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="596.6" y="628" width="4.1" height="4" rx="2" fill="#3B7DF0"/>
+<text x="675.5" y="621.0" font-size="10.5" fill="#727B87">5.75/0.50</text>
+<rect x="676.20" y="626.75" width="32.2" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="675.5" y="628" width="2.9" height="4" rx="2" fill="#3B7DF0"/>
+<text x="754.3" y="621.0" font-size="10.5" fill="#727B87">5.69/0.50</text>
+<rect x="755.05" y="626.75" width="31.8" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="754.3" y="628" width="2.9" height="4" rx="2" fill="#3B7DF0"/>
+<text x="833.1" y="621.0" font-size="10.5" fill="#727B87">6.81/0.50</text>
+<rect x="833.90" y="626.75" width="38.4" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="833.1" y="628" width="2.9" height="4" rx="2" fill="#3B7DF0"/>
+<text x="510.0" y="651.0" font-size="11" fill="#727B87">epoch</text>
+<text x="596.6" y="651.0" font-size="11" fill="#727B87" fill-opacity="0.6">–</text>
+<text x="675.5" y="651.0" font-size="10.5" fill="#727B87">5.04/0.078</text>
+<rect x="676.20" y="656.75" width="28.0" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="675.5" y="658" width="2.0" height="4" rx="2" fill="#3B7DF0"/>
+<text x="754.3" y="651.0" font-size="10.5" fill="#727B87">8.52/0.26</text>
+<rect x="755.05" y="656.75" width="48.4" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="754.3" y="658" width="2.0" height="4" rx="2" fill="#3B7DF0"/>
+<text x="833.1" y="651.0" font-size="10.5" fill="#727B87">5.27/0.077</text>
+<rect x="833.90" y="656.75" width="29.4" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="833.1" y="658" width="2.0" height="4" rx="2" fill="#3B7DF0"/>
+<text x="510.0" y="681.0" font-size="11" fill="#727B87">compact</text>
+<text x="596.6" y="681.0" font-size="11" fill="#727B87" fill-opacity="0.6">–</text>
+<text x="675.5" y="681.0" font-size="11" fill="#727B87">n/a</text>
+<text x="754.3" y="681.0" font-size="11" fill="#727B87">n/a</text>
+<text x="833.1" y="681.0" font-size="11" fill="#727B87">n/a</text>
+<text x="510.0" y="712.0" font-size="10.5" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" fill="#727B87">Full bar = 11.4 milliseconds</text>
+<rect x="32.5" y="754.5" width="437.0" height="273" rx="12" fill="none" stroke="#8B949E" stroke-opacity="0.32"/>
+<text x="52.0" y="785.0" font-size="13" font-weight="700" fill="#727B87">big_live_churn</text>
+<text x="52.0" y="804.0" font-size="10.5" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" letter-spacing="0.8" fill="#727B87">MAX / P99 PAUSE · LOWER IS BETTER</text>
+<text x="138.6" y="828.0" font-size="10.5" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" fill="#727B87">C reference</text>
+<text x="217.4" y="828.0" font-size="10.5" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" fill="#727B87">Zig port</text>
+<text x="296.3" y="828.0" font-size="10.5" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" fill="#727B87">-Dpool</text>
+<text x="375.1" y="828.0" font-size="10.5" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" fill="#727B87">-Dplain-malloc</text>
+<line x1="52.0" y1="836" x2="450.0" y2="836" stroke="#8B949E" stroke-opacity="0.3"/>
+<text x="52.0" y="855.0" font-size="11" fill="#727B87">rc</text>
+<text x="138.6" y="855.0" font-size="10.5" fill="#727B87">0/0</text>
+<rect x="139.35" y="860.75" width="0.5" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="138.6" y="862" width="2.0" height="4" rx="2" fill="#3B7DF0"/>
+<text x="217.4" y="855.0" font-size="10.5" fill="#727B87">0/0</text>
+<rect x="218.20" y="860.75" width="0.5" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="217.4" y="862" width="2.0" height="4" rx="2" fill="#3B7DF0"/>
+<text x="296.3" y="855.0" font-size="10.5" fill="#727B87">0/0</text>
+<rect x="297.05" y="860.75" width="0.5" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="296.3" y="862" width="2.0" height="4" rx="2" fill="#3B7DF0"/>
+<text x="375.1" y="855.0" font-size="10.5" fill="#727B87">0/0</text>
+<rect x="375.90" y="860.75" width="0.5" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="375.1" y="862" width="2.0" height="4" rx="2" fill="#3B7DF0"/>
+<text x="52.0" y="885.0" font-size="11" fill="#727B87">perceus</text>
+<text x="138.6" y="885.0" font-size="10.5" fill="#727B87">184/0.61</text>
+<rect x="139.35" y="890.75" width="65.3" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="138.6" y="892" width="2.0" height="4" rx="2" fill="#3B7DF0"/>
+<text x="217.4" y="885.0" font-size="10.5" fill="#727B87">171/0.53</text>
+<rect x="218.20" y="890.75" width="60.7" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="217.4" y="892" width="2.0" height="4" rx="2" fill="#3B7DF0"/>
+<text x="296.3" y="885.0" font-size="10.5" fill="#727B87">163/0.39</text>
+<rect x="297.05" y="890.75" width="57.9" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="296.3" y="892" width="2.0" height="4" rx="2" fill="#3B7DF0"/>
+<text x="375.1" y="885.0" font-size="10.5" fill="#727B87">162/0.71</text>
+<rect x="375.90" y="890.75" width="57.4" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="375.1" y="892" width="2.0" height="4" rx="2" fill="#3B7DF0"/>
+<text x="52.0" y="915.0" font-size="11" fill="#727B87">incremental</text>
+<text x="138.6" y="915.0" font-size="10.5" fill="#727B87">180/0.94</text>
+<rect x="139.35" y="920.75" width="63.8" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="138.6" y="922" width="2.0" height="4" rx="2" fill="#3B7DF0"/>
+<text x="217.4" y="915.0" font-size="10.5" fill="#727B87">137/0.50</text>
+<rect x="218.20" y="920.75" width="48.3" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="217.4" y="922" width="2.0" height="4" rx="2" fill="#3B7DF0"/>
+<text x="296.3" y="915.0" font-size="10.5" fill="#727B87">128/0.50</text>
+<rect x="297.05" y="920.75" width="44.9" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="296.3" y="922" width="2.0" height="4" rx="2" fill="#3B7DF0"/>
+<text x="375.1" y="915.0" font-size="10.5" fill="#727B87">132/0.50</text>
+<rect x="375.90" y="920.75" width="46.6" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="375.1" y="922" width="2.0" height="4" rx="2" fill="#3B7DF0"/>
+<text x="52.0" y="945.0" font-size="11" fill="#727B87">epoch</text>
+<text x="138.6" y="945.0" font-size="11" fill="#727B87" fill-opacity="0.6">–</text>
+<text x="217.4" y="945.0" font-size="10.5" fill="#727B87">136/0.079</text>
+<rect x="218.20" y="950.75" width="48.0" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="217.4" y="952" width="2.0" height="4" rx="2" fill="#3B7DF0"/>
+<text x="296.3" y="945.0" font-size="10.5" fill="#727B87">138/0.078</text>
+<rect x="297.05" y="950.75" width="48.6" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="296.3" y="952" width="2.0" height="4" rx="2" fill="#3B7DF0"/>
+<text x="375.1" y="945.0" font-size="10.5" fill="#727B87">143/0.079</text>
+<rect x="375.90" y="950.75" width="50.3" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="375.1" y="952" width="2.0" height="4" rx="2" fill="#3B7DF0"/>
+<text x="52.0" y="975.0" font-size="11" fill="#727B87">compact</text>
+<text x="138.6" y="975.0" font-size="11" fill="#727B87" fill-opacity="0.6">–</text>
+<text x="217.4" y="975.0" font-size="11" fill="#727B87">n/a</text>
+<text x="296.3" y="975.0" font-size="11" fill="#727B87">n/a</text>
+<text x="375.1" y="975.0" font-size="11" fill="#727B87">n/a</text>
+<text x="52.0" y="1006.0" font-size="10.5" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" fill="#727B87">Full bar = 184 milliseconds</text>
+<rect x="490.5" y="754.5" width="437.0" height="273" rx="12" fill="none" stroke="#8B949E" stroke-opacity="0.32"/>
+<text x="510.0" y="785.0" font-size="13" font-weight="700" fill="#727B87">huge_live_churn</text>
+<text x="510.0" y="804.0" font-size="10.5" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" letter-spacing="0.8" fill="#727B87">MAX / P99 PAUSE · LOWER IS BETTER</text>
+<text x="596.6" y="828.0" font-size="10.5" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" fill="#727B87">C reference</text>
+<text x="675.5" y="828.0" font-size="10.5" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" fill="#727B87">Zig port</text>
+<text x="754.3" y="828.0" font-size="10.5" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" fill="#727B87">-Dpool</text>
+<text x="833.1" y="828.0" font-size="10.5" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" fill="#727B87">-Dplain-malloc</text>
+<line x1="510.0" y1="836" x2="908.0" y2="836" stroke="#8B949E" stroke-opacity="0.3"/>
+<text x="510.0" y="855.0" font-size="11" fill="#727B87">rc</text>
+<text x="596.6" y="855.0" font-size="10.5" fill="#727B87">0/0</text>
+<rect x="597.35" y="860.75" width="0.5" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="596.6" y="862" width="2.0" height="4" rx="2" fill="#3B7DF0"/>
+<text x="675.5" y="855.0" font-size="10.5" fill="#727B87">0/0</text>
+<rect x="676.20" y="860.75" width="0.5" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="675.5" y="862" width="2.0" height="4" rx="2" fill="#3B7DF0"/>
+<text x="754.3" y="855.0" font-size="10.5" fill="#727B87">0/0</text>
+<rect x="755.05" y="860.75" width="0.5" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="754.3" y="862" width="2.0" height="4" rx="2" fill="#3B7DF0"/>
+<text x="833.1" y="855.0" font-size="10.5" fill="#727B87">0/0</text>
+<rect x="833.90" y="860.75" width="0.5" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="833.1" y="862" width="2.0" height="4" rx="2" fill="#3B7DF0"/>
+<text x="510.0" y="885.0" font-size="11" fill="#727B87">perceus</text>
+<text x="596.6" y="885.0" font-size="10.5" fill="#727B87">509/4.69</text>
+<rect x="597.35" y="890.75" width="61.7" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="596.6" y="892" width="2.0" height="4" rx="2" fill="#3B7DF0"/>
+<text x="675.5" y="885.0" font-size="10.5" fill="#727B87">477/2.69</text>
+<rect x="676.20" y="890.75" width="57.7" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="675.5" y="892" width="2.0" height="4" rx="2" fill="#3B7DF0"/>
+<text x="754.3" y="885.0" font-size="10.5" fill="#727B87">417/2.67</text>
+<rect x="755.05" y="890.75" width="50.3" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="754.3" y="892" width="2.0" height="4" rx="2" fill="#3B7DF0"/>
+<text x="833.1" y="885.0" font-size="10.5" fill="#727B87">472/4.57</text>
+<rect x="833.90" y="890.75" width="57.1" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="833.1" y="892" width="2.0" height="4" rx="2" fill="#3B7DF0"/>
+<text x="510.0" y="915.0" font-size="11" fill="#727B87">incremental</text>
+<text x="596.6" y="915.0" font-size="10.5" fill="#727B87">538/4.73</text>
+<rect x="597.35" y="920.75" width="65.3" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="596.6" y="922" width="2.0" height="4" rx="2" fill="#3B7DF0"/>
+<text x="675.5" y="915.0" font-size="10.5" fill="#727B87">456/0.50</text>
+<rect x="676.20" y="920.75" width="55.2" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="675.5" y="922" width="2.0" height="4" rx="2" fill="#3B7DF0"/>
+<text x="754.3" y="915.0" font-size="10.5" fill="#727B87">461/0.50</text>
+<rect x="755.05" y="920.75" width="55.8" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="754.3" y="922" width="2.0" height="4" rx="2" fill="#3B7DF0"/>
+<text x="833.1" y="915.0" font-size="10.5" fill="#727B87">528/0.51</text>
+<rect x="833.90" y="920.75" width="64.1" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="833.1" y="922" width="2.0" height="4" rx="2" fill="#3B7DF0"/>
+<text x="510.0" y="945.0" font-size="11" fill="#727B87">epoch</text>
+<text x="596.6" y="945.0" font-size="11" fill="#727B87" fill-opacity="0.6">–</text>
+<text x="675.5" y="945.0" font-size="10.5" fill="#727B87">420/0.072</text>
+<rect x="676.20" y="950.75" width="50.7" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="675.5" y="952" width="2.0" height="4" rx="2" fill="#3B7DF0"/>
+<text x="754.3" y="945.0" font-size="10.5" fill="#727B87">437/0.071</text>
+<rect x="755.05" y="950.75" width="52.8" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="754.3" y="952" width="2.0" height="4" rx="2" fill="#3B7DF0"/>
+<text x="833.1" y="945.0" font-size="10.5" fill="#727B87">428/0.075</text>
+<rect x="833.90" y="950.75" width="51.7" height="7.5" rx="3.75" fill="#3B7DF0" fill-opacity="0.16" stroke="#3B7DF0" stroke-width="1.5"/>
+<rect x="833.1" y="952" width="2.0" height="4" rx="2" fill="#3B7DF0"/>
+<text x="510.0" y="975.0" font-size="11" fill="#727B87">compact</text>
+<text x="596.6" y="975.0" font-size="11" fill="#727B87" fill-opacity="0.6">–</text>
+<text x="675.5" y="975.0" font-size="11" fill="#727B87">n/a</text>
+<text x="754.3" y="975.0" font-size="11" fill="#727B87">n/a</text>
+<text x="833.1" y="975.0" font-size="11" fill="#727B87">n/a</text>
+<text x="510.0" y="1006.0" font-size="10.5" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" fill="#727B87">Full bar = 538 milliseconds</text>
+<text x="32" y="1060.0" font-size="12" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" fill="#727B87">Accent value: lowest in the panel. Every bar uses the panel's own scale; the full bar is its maximum.</text>
+<text x="32" y="1079.0" font-size="12" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" fill="#727B87">epoch: pause = mutator time at epoch boundaries (frees + back-pressure); detection runs on its own thread.</text>
+<text x="32" y="1098.0" font-size="12" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" fill="#727B87">n/a: zig-compact keeps no pause statistics.</text>
+</svg>

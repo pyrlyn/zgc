@@ -338,7 +338,7 @@
     "log": "artifacts/c-baseline/logs/unit-summary.txt"
   },
   "not_run": [
-    "bench/micro.sh (needs newkotlinc + KotlinX runtime/compiler)",
+    "bench/micro.sh (needs newkotlinc + ZKotlin runtime/compiler)",
     "bench/compare.sh (needs newkotlinc + bench/nkbench.sh)",
     "bench/zig (Kotlin harness, needs newkotlinc)",
     "tests/kt and tests/epoch/*.kt (need newkotlinc)",

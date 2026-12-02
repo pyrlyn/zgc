@@ -1,6 +1,6 @@
 // Epoch-based GC (zkotlinc --gc=epoch): deferred RC + concurrent cycle collection on a background thread
 // (Bacon, Attanasio, Lee, Rajan, Smith: "Java without the Coffee Breaks" / Bacon & Rajan, "Concurrent Cycle
-// Collection in Reference Counted Systems", 2001), adapted to KotlinX.
+// Collection in Reference Counted Systems", 2001), adapted to ZKotlin.
 //
 // Mutator (the program thread):
 //   * Acyclic objects: unchanged inline RC (Perceus), freed immediately.
@@ -107,9 +107,15 @@ void rt_gc_mem_free(void *p) { free(p); }
 // ---- traced objects: 64 KiB-aligned slabs + page bitmap ----
 #define PAGE_SHIFT 16
 #define PAGE (1u << PAGE_SHIFT)
-/* Page bitmap: one bit per 64 KiB page of the 47-bit address space (256 MiB of virtual memory,
- * reserved lazily; only the pages covering the heap are ever touched). Never dereferences p. */
-#define PAGE_BITS_LOG 31
+/* User-space address width the page bitmap covers. Linux on aarch64 (and x86_64 with 4-level paging) maps
+ * user memory anywhere below 2^48, so heap addresses can lie above 2^47; macOS and x86_64 Linux stay lower.
+ * An address at or above 2^PAGE_VA_BITS (5-level paging or 52-bit VA, only reached on request) panics
+ * in reg_add instead of corrupting memory. */
+#define PAGE_VA_BITS 48
+/* Page bitmap: one bit per 64 KiB page of the PAGE_VA_BITS address space (512 MiB of virtual memory,
+ * reserved lazily with MAP_NORESERVE; only the pages covering the heap are ever touched). Never
+ * dereferences p. */
+#define PAGE_BITS_LOG (PAGE_VA_BITS - PAGE_SHIFT)
 static _Atomic uint64_t *page_bits;
 static void reg_add(uintptr_t addr) {
     uintptr_t pg = addr >> PAGE_SHIFT;
@@ -167,7 +173,9 @@ static void *page_alloc(size_t bytes) {
  * Only the mutator allocates and frees traced memory, so none of this needs a lock.
  * KX_GC_SLAB_RELEASE=0: the previous allocator (global per-class free lists, one shared bump slab). */
 typedef struct Slab { struct Slab *next, *prev; void *free; char *base, *bump; uint32_t live; uint16_t cls; uint8_t in_partial, resident; } Slab;
-#define SLAB_DIR_TOP (1u << (PAGE_BITS_LOG - 16))
+#define SLAB_DIR_LEAF_BITS 16   /* pages per slab directory leaf: 2^16 pointers, allocated on first use */
+#define SLAB_DIR_LEAF_MASK ((1u << SLAB_DIR_LEAF_BITS) - 1)
+#define SLAB_DIR_TOP (1u << (PAGE_BITS_LOG - SLAB_DIR_LEAF_BITS))
 static Slab **slab_dir[SLAB_DIR_TOP];
 /* slab_partial is FIFO: a slab joins at the tail when its first cell is freed and refill takes the head.
  * LIFO handed refill the slab that had just got its single free cell, so under random frees (an LRU
@@ -181,16 +189,17 @@ static int64_t slab_keep = -1;
 static int64_t slab_pool_resident, dbg_slab_released, dbg_slab_reused, dbg_slab_madv_calls;
 static inline Slab *slab_of(void *p) {
     uintptr_t pg = (uintptr_t)p >> PAGE_SHIFT;
-    Slab **d = slab_dir[pg >> 16];
-    return d ? d[pg & 0xffff] : NULL;
+    if (pg >> PAGE_BITS_LOG) return NULL;   /* outside the covered address space: never a slab */
+    Slab **d = slab_dir[pg >> SLAB_DIR_LEAF_BITS];
+    return d ? d[pg & SLAB_DIR_LEAF_MASK] : NULL;
 }
 static Slab *slab_new(void) {
     char *base = page_alloc(PAGE);
     uintptr_t pg = (uintptr_t)base >> PAGE_SHIFT;
-    Slab **d = slab_dir[pg >> 16];
-    if (!d) { d = slab_dir[pg >> 16] = calloc(1u << 16, sizeof(Slab *)); if (!d) rt_panic("OutOfMemoryError"); }
+    Slab **d = slab_dir[pg >> SLAB_DIR_LEAF_BITS];
+    if (!d) { d = slab_dir[pg >> SLAB_DIR_LEAF_BITS] = calloc(1u << SLAB_DIR_LEAF_BITS, sizeof(Slab *)); if (!d) rt_panic("OutOfMemoryError"); }
     Slab *s = calloc(1, sizeof *s); if (!s) rt_panic("OutOfMemoryError");
-    s->base = base; s->resident = 1; d[pg & 0xffff] = s;
+    s->base = base; s->resident = 1; d[pg & SLAB_DIR_LEAF_MASK] = s;
     return s;
 }
 static void partial_unlink(Slab *s, size_t cls) {

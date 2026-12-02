@@ -1,9 +1,53 @@
 <h1><picture><source media="(prefers-color-scheme: dark)" srcset="brand/logo-dark.svg"><img src="brand/logo.svg" width="32" height="32" alt="" align="absmiddle"></picture> zgc: ZKotlin memory manager (GC)</h1>
 
-`zgc` (repository [pyrlyn/zgc](https://github.com/pyrlyn/zgc), formerly `pyrlyn/gc`; the Zig package is still `kxgc`) is the
-standalone home of the [ZKotlin](https://github.com/pyrlyn/zkotlin) garbage collectors, their tests and
-benchmarks. Extracted from `pyrlyn/kotlinx` (now [pyrlyn/zkotlin](https://github.com/pyrlyn/zkotlin)) at `9d9c1af` (`compiler/gc/` -> repository root,
-`bench/gc/` -> [`bench/`](bench/)) following [`docs/extraction-plan.md`](docs/extraction-plan.md).
+`zgc` ([pyrlyn/zgc](https://github.com/pyrlyn/zgc)) is the standalone home of the [ZKotlin](https://github.com/pyrlyn/zkotlin) garbage collectors, their tests and benchmarks. The Zig package name is `kxgc`.
+
+## Benchmarks
+
+zgc collectors vs [Boehm GC](https://github.com/bdwgc/bdwgc) 8.2.12 on C ports of the GC micro benchmarks
+(`bench/micro/*.kt`, same sizes, `kxgc.h` code shape). Medians of 5 runs; lower is better.
+
+**Environment.** Lima VM (`vz`, aarch64) with Ubuntu 26.04 LTS (Linux 7.0.0-28), 2 vCPU and 4 GiB RAM,
+on an Apple M3 Max host. The VM keeps the runs away from host noise. Compilers: clang 21.1.8 (`-O3
+-flto` for the C collectors and Boehm's wrapper) and Zig 0.17.1 (`gc-libs`, ReleaseFast). Full setup,
+method and every table: [docs/benchmarks/zgc/](docs/benchmarks/zgc/README.md). The same workload binaries can also be run with [zbmk](https://github.com/pyrlyn/zbmk) and drawn with [pyrlyn-charts](https://github.com/pyrlyn/benchcharts); see [docs/benchmarks/ZBMK.md](docs/benchmarks/ZBMK.md).
+
+![Throughput and allocation latency, zgc vs Boehm](docs/benchmarks/zgc/vs-boehm-throughput-latency.svg)
+![Peak and average RSS, zgc vs Boehm](docs/benchmarks/zgc/vs-boehm-memory.svg)
+![GC pauses, zgc vs Boehm](docs/benchmarks/zgc/vs-boehm-pauses.svg)
+
+All collectors and build modes against each other (C reference, Zig port, `-Dpool`, `-Dplain-malloc`):
+[throughput and latency](docs/benchmarks/zgc/collectors-throughput-latency.svg),
+[memory](docs/benchmarks/zgc/collectors-memory.svg), [pauses](docs/benchmarks/zgc/collectors-pauses.svg).
+
+| workload | Boehm: time, peak RSS, p99 / max pause | best zgc (cycle-collecting) | zgc vs Boehm |
+|---|---|---|---|
+| `alloc_throughput` (20M short-lived objects) | 126 ms, 1.7 MiB, 0.02 ms | `zig-perceus-pool` 38.8 ms (515M allocs/s); `c-perceus` 80.6 ms | 0.31x time (0.63–0.70x without `-Dpool`), 0.7–0.8x RSS |
+| `short_lived` (20k trees of depth 8) | 149 ms, 1.8 MiB, 0.03 ms | `zig-perceus-pool` 70.4 ms; `c-perceus` 197 ms | 0.47x with `-Dpool`; **Boehm wins** without it (1.31–1.43x) |
+| `cyclic_garbage` (2M self loops + 500k rings) | 388 ms, 2.0 MiB, 0.09 / 0.42 ms | `zig-compact` 32.3 ms; `c-perceus` 56.9 ms, 1.4 MiB | 0.08–0.15x time, 0.7x RSS; `zig-epoch` 170 ms with **4.5 MiB peak (2.2x Boehm)** |
+| `live_heap_churn` (200k live list) | 1,484 ms, 39 MiB, 17.3 / 20.9 ms | `zig-perceus` 99.8 ms; `zig-epoch` 0.08 / 5.0 ms pauses | 0.07x time, 0.36–0.45x RSS, p99 pause ~180–220x lower |
+| `big_live_churn` (2M live list) | 2,110 ms, 466 MiB, 325 ms | `zig-perceus-pool` 214 ms; `zig-epoch` 99 MiB, p99 0.08 ms | 0.10x time, 0.21x RSS; `zig-compact` ≈ Boehm time |
+| `huge_live_churn` (10M live list) | 4,008 ms, 1,861 MiB, 1,303 ms | `zig-epoch` 446 ms, 471 MiB, p99 0.07 ms | 0.11x time, 0.25x RSS; **`zig-compact` 4.4x slower** (17.5 s) |
+| `ops.c` alloc_drop (allocation latency) | 55.6 ns | Zig port 4.7–4.9 ns, C 9.3 ns | 4–12x lower (`zig-epoch` 13.7 ns); on `rc_pair` Boehm (1.37 ns) beats the C collectors (2.27–2.80 ns), the Zig port is at 1.18 ns |
+
+**Conclusions.**
+- Every cycle-collecting zgc collector beats Boehm on time on every workload with two exceptions.
+  On `short_lived` only the `-Dpool` builds of rc, perceus, incremental and compact beat it. On the
+  large live heaps (`big_live_churn`, `huge_live_churn`) `compact` matches Boehm or is slower.
+- On live heaps zgc uses 0.2–0.8x Boehm's peak RSS. `epoch`'s p99 pauses are 2–4 orders of magnitude
+  lower than Boehm's.
+- Boehm keeps a smaller peak on `cyclic_garbage` than `epoch`.
+- `-Dpool` is the biggest lever for acyclic allocation: 2.3–3x faster, except `epoch`, which it does not
+  change. `-Dplain-malloc` costs 1.6–3.1x on the cycle workloads for perceus, incremental and compact, and
+  little for `epoch`.
+
+**Caveats.**
+- These are C ports, not real ZKotlin programs: no Perceus reuse, and ArrayList storage is allocated up front.
+- The C `epoch` panics on Linux aarch64 (`heap address outside the page bitmap`: 47-bit page bitmap vs a
+  48-bit VA), so epoch numbers are from the Zig port.
+- The Zig port has no LTO into the program and is marked "Not performance-ready".
+- `rc` leaks cycles (124 MiB on `cyclic_garbage`), and `compact` keeps no pause statistics.
+- The max pause includes the exit collection.
 
 ## How consumers use this repository
 
@@ -13,13 +57,12 @@ update each consumer in the same pin-bump PR.
 
 [ZKotlin](https://github.com/pyrlyn/zkotlin) pins an exact commit of this repository as a Zig package
 (`kxgc` in `build.zig.zon`, with the content hash). After the package has been fetched once — or
-copied into Zig's global cache — `zig build` is offline: there is no git submodule and no network
+copied into Zig's global cache — `zig build` is offline: there is no network
 fetch on a normal build. ZKotlin builds the Zig collectors with `zig build gc-libs` (static
 `libgc-<name>.a`, using [`src/runtime_host.zig`](src/runtime_host.zig) so the collector links against
 ZKotlin's `compiler/runtime/runtime.c`) or `zig build gc-bc` (LLVM bitcode for `--target=js`).
 C collectors remain in this tree and can still be compiled together with the program
-(`--gc-runtime=c`). A git submodule at `compiler/gc` was used briefly after the extraction and is no
-longer the integration path.
+(`--gc-runtime=c`).
 
 Other consumers (for example [pyrlyn/stator](https://github.com/pyrlyn/stator)) depend on the same
 `kxgc` package the same way.
@@ -53,7 +96,7 @@ linked into every program.
 
 | `--gc=` | Implementation | Cycles | Notes |
 |---|---|---|---|
-| `perceus` | [`perceus/gc.c`](perceus/gc.c) | collected | Perceus-style RC + synchronous trial-deletion cycle collector over the tracing region (Bacon & Rajan). The original built-in GC, unchanged; it was named `default` until epoch became the default. |
+| `perceus` | [`perceus/gc.c`](perceus/gc.c) | collected | Perceus-style RC + synchronous trial-deletion cycle collector over the tracing region (Bacon & Rajan). The original built-in GC. |
 | `incremental` | [`incremental/gc.c`](incremental/gc.c) | collected | `perceus` with the root buffer processed in slices of 64 under a per-step time budget (`KX_GC_BUDGET_US`, default 500 us); falls back to one pass when a single slice already exceeds the budget. Steps are minor (stop at old objects) or major, with perceus' generation rules ([docs/architecture.md](docs/architecture.md#6-incremental-collector)). The Zig port ([`src/incremental.zig`](src/incremental.zig)) is another algorithm: trial deletion that leaves the counts alone and runs between any two objects of its work, so a step stays within the budget whatever the size of the live graph; it also runs as wasm32-wasi under JS ([docs/zig-port.md](docs/zig-port.md#incremental-interleaved-trial-deletion)). |
 | `epoch` | [`epoch/gc.c`](epoch/gc.c) | collected | **Default** (also `--gc=default`). Deferred RC for possibly cyclic objects: the program logs reference operations per epoch, a background thread applies them and runs concurrent cycle detection with Delta/Sigma validation. See [`docs/architecture.md`](docs/architecture.md#7-epoch-collector-deferred-rc-background-cycle-collection). |
 | `rc` | [`rc/gc.c`](rc/gc.c) | leak | Same RC and regions, no cycle collector. Baseline for the collector's cost. |
@@ -125,8 +168,8 @@ bin/zkotlinc Main.kt -o main                 # epoch (no --gc, no ZGC)
 bin/zkotlinc --gc=perceus Main.kt -o main    # the pre-epoch default collector
 ```
 
-ZKotlin's default is `DEFAULT_GC` in `compiler/src/driver/Main.kt` (`epoch`). `--gc=default` / `ZGC=default`
-resolve to it. The old default collector is `perceus` (renamed from `default`; result files in `bench/results`
+ZKotlin's native default is `DEFAULT_GC` in `compiler/src/driver/Main.kt` (`epoch`). `--gc=default` / `ZGC=default`
+resolve to that default. The old default collector is `perceus` (renamed from `default`; result files in `bench/results`
 recorded before the rename label it `default`).
 
 `zkotlinc` compiles `<name>/gc.c` (C) or `src/<name>.zig` (Zig) together with the runtime and the program in one
@@ -164,3 +207,6 @@ and `runtime.c`). Tests marked `// gc-needs: cycles` are skipped for implementat
 
 Benchmarks comparing implementations: [`bench/`](bench/README.md).
 
+## License
+
+Apache License 2.0 — see [LICENSE](LICENSE).
