@@ -1,6 +1,6 @@
 # zgc memory management: architecture
 
-This document explains how memory is managed in programs compiled by the KotlinX compiler
+This document explains how memory is managed in programs compiled by the ZKotlin compiler
 (`zkotlinc`). For the list of implementations and how to select one, see [`../README.md`](../README.md).
 
 ## 1. Layers
