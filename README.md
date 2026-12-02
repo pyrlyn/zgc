@@ -164,3 +164,6 @@ and `runtime.c`). Tests marked `// gc-needs: cycles` are skipped for implementat
 
 Benchmarks comparing implementations: [`bench/`](bench/README.md).
 
+## License
+
+Apache License 2.0 — see [LICENSE](LICENSE).
