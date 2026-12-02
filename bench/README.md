@@ -73,3 +73,10 @@ micro benchmarks incl. p50/p99/max pause and peak RSS) and `compare.sh epoch def
 The main tree needs `pause-percentiles.patch` applied (statistics only). Results:
 `bench/results/gc-main-vs-branch/` (`main-*`, `branch-*` before madvise, `branch-madvise-*` micro after it,
 `upstream-branch-<gc>.txt` upstream suite counts). Measured with machine load around 20: treat ±10% as noise.
+
+## Standalone workloads vs Boehm (no ZKotlin checkout)
+
+`workloads/` holds C ports of `micro/*.kt` on the `kxgc.h` interface. `workloads/build.sh` builds every
+collector configuration (C reference, Zig `gc-libs` in default / `-Dpool` / `-Dplain-malloc` modes, and
+Boehm). `workloads/run.py` runs them interleaved (Linux only), and `workloads/report.py` writes the tables
+and SVG charts. Latest results: [docs/benchmarks/zgc/](../docs/benchmarks/zgc/README.md).

@@ -2,6 +2,53 @@
 
 `zgc` ([pyrlyn/zgc](https://github.com/pyrlyn/zgc)) is the standalone home of the [ZKotlin](https://github.com/pyrlyn/zkotlin) garbage collectors, their tests and benchmarks. The Zig package name is `kxgc`.
 
+## Benchmarks
+
+zgc collectors vs [Boehm GC](https://github.com/bdwgc/bdwgc) 8.2.12 on C ports of the GC micro benchmarks
+(`bench/micro/*.kt`, same sizes, `kxgc.h` code shape). Medians of 5 runs; lower is better.
+
+**Environment.** Lima VM (`vz`, aarch64) with Ubuntu 26.04 LTS (Linux 7.0.0-28), 2 vCPU and 4 GiB RAM,
+on an Apple M3 Max host. The VM keeps the runs away from host noise. Compilers: clang 21.1.8 (`-O3
+-flto` for the C collectors and Boehm's wrapper) and Zig 0.17.1 (`gc-libs`, ReleaseFast). Full setup,
+method and every table: [docs/benchmarks/zgc/](docs/benchmarks/zgc/README.md).
+
+![Throughput and allocation latency, zgc vs Boehm](docs/benchmarks/zgc/vs-boehm-throughput-latency.svg)
+![Peak and average RSS, zgc vs Boehm](docs/benchmarks/zgc/vs-boehm-memory.svg)
+![GC pauses, zgc vs Boehm](docs/benchmarks/zgc/vs-boehm-pauses.svg)
+
+All collectors and build modes against each other (C reference, Zig port, `-Dpool`, `-Dplain-malloc`):
+[throughput and latency](docs/benchmarks/zgc/collectors-throughput-latency.svg),
+[memory](docs/benchmarks/zgc/collectors-memory.svg), [pauses](docs/benchmarks/zgc/collectors-pauses.svg).
+
+| workload | Boehm: time, peak RSS, p99 / max pause | best zgc (cycle-collecting) | zgc vs Boehm |
+|---|---|---|---|
+| `alloc_throughput` (20M short-lived objects) | 126 ms, 1.7 MiB, 0.02 ms | `zig-perceus-pool` 38.8 ms (515M allocs/s); `c-perceus` 80.6 ms | 0.31x time (0.63–0.70x without `-Dpool`), 0.7–0.8x RSS |
+| `short_lived` (20k trees of depth 8) | 149 ms, 1.8 MiB, 0.03 ms | `zig-perceus-pool` 70.4 ms; `c-perceus` 197 ms | 0.47x with `-Dpool`; **Boehm wins** without it (1.31–1.43x) |
+| `cyclic_garbage` (2M self loops + 500k rings) | 388 ms, 2.0 MiB, 0.09 / 0.42 ms | `zig-compact` 32.3 ms; `c-perceus` 56.9 ms, 1.4 MiB | 0.08–0.15x time, 0.7x RSS; `zig-epoch` 170 ms with **4.5 MiB peak (2.2x Boehm)** |
+| `live_heap_churn` (200k live list) | 1,484 ms, 39 MiB, 17.3 / 20.9 ms | `zig-perceus` 99.8 ms; `zig-epoch` 0.08 / 5.0 ms pauses | 0.07x time, 0.36–0.45x RSS, p99 pause ~180–220x lower |
+| `big_live_churn` (2M live list) | 2,110 ms, 466 MiB, 325 ms | `zig-perceus-pool` 214 ms; `zig-epoch` 99 MiB, p99 0.08 ms | 0.10x time, 0.21x RSS; `zig-compact` ≈ Boehm time |
+| `huge_live_churn` (10M live list) | 4,008 ms, 1,861 MiB, 1,303 ms | `zig-epoch` 446 ms, 471 MiB, p99 0.07 ms | 0.11x time, 0.25x RSS; **`zig-compact` 4.4x slower** (17.5 s) |
+| `ops.c` alloc_drop (allocation latency) | 55.6 ns | Zig port 4.7–4.9 ns, C 9.3 ns | 4–12x lower (`zig-epoch` 13.7 ns); on `rc_pair` Boehm (1.37 ns) beats the C collectors (2.27–2.80 ns), the Zig port is at 1.18 ns |
+
+**Conclusions.**
+- Every cycle-collecting zgc collector beats Boehm on time on every workload with two exceptions.
+  On `short_lived` only the `-Dpool` builds of rc, perceus, incremental and compact beat it. On the
+  large live heaps (`big_live_churn`, `huge_live_churn`) `compact` matches Boehm or is slower.
+- On live heaps zgc uses 0.2–0.8x Boehm's peak RSS. `epoch`'s p99 pauses are 2–4 orders of magnitude
+  lower than Boehm's.
+- Boehm keeps a smaller peak on `cyclic_garbage` than `epoch`.
+- `-Dpool` is the biggest lever for acyclic allocation: 2.3–3x faster, except `epoch`, which it does not
+  change. `-Dplain-malloc` costs 1.6–3.1x on the cycle workloads for perceus, incremental and compact, and
+  little for `epoch`.
+
+**Caveats.**
+- These are C ports, not real ZKotlin programs: no Perceus reuse, and ArrayList storage is allocated up front.
+- The C `epoch` panics on Linux aarch64 (`heap address outside the page bitmap`: 47-bit page bitmap vs a
+  48-bit VA), so epoch numbers are from the Zig port.
+- The Zig port has no LTO into the program and is marked "Not performance-ready".
+- `rc` leaks cycles (124 MiB on `cyclic_garbage`), and `compact` keeps no pause statistics.
+- The max pause includes the exit collection.
+
 ## How consumers use this repository
 
 The only contract is [`kxgc.h`](kxgc.h). It defines `KXGC_API_VERSION`; consumers check it at compile
