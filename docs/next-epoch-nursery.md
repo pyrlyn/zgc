@@ -1,9 +1,12 @@
 # Proposal: per-epoch nursery with bump allocation (not prototyped)
 
-Measurements on `gc-epoch-smooth` (bench/results/gc-epoch-smooth/): peak RSS of the epoch GC is the live
+The measurements below are from the original proposal (`bench/results/gc-epoch-smooth/`, not present in
+this tree). In that write-up, `default` is the then-default collector (`perceus`).
+
+Measurements on `gc-epoch-smooth`: peak RSS of the epoch GC is the live
 heap plus collector stacks that all fill during a major (huge_live_churn: slabs ~386 MiB, deferred list
 128 MiB, im-seen 128 MiB, worker stacks 130 MiB). Releasing empty stacks after a major cut the peak only
-963 -> 934 MiB, because the peak is the major itself. On nkbench, epoch and default are within noise except
+963 -> 934 MiB, because the peak is the major itself. On nkbench, epoch and perceus are within noise except
 cycles/lru, so the remaining throughput cost is per-object: every allocation and death goes through size-class
 free lists, and every retain/release of a traced object is a log entry.
 

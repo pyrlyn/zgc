@@ -1,13 +1,15 @@
 # Next step: epoch-based background cycle reclamation + TLABs
 
-Status: section 1 implemented as `--gc=epoch` (see `architecture.md` section 7); TLABs (section 2) not started. Follows `--gc=incremental` (PR "incremental cycle collector"), whose limit is that one
+Status: section 1 is implemented as `--gc=epoch` (see [`architecture.md`](architecture.md) section 7)
+in [`epoch/`](../epoch/); TLABs (section 2) are not started. The text below is the original proposal.
+Follows `--gc=incremental` (PR "incremental cycle collector"), whose limit is that one
 trial-deletion slice is atomic and re-traces any large live graph reachable from its roots
 (`live_heap_churn`, `bigheap`: max pause stays 9-13 ms).
 
-## 1. Epoch-based reclamation (new implementation `compiler/gc/epoch/`, `--gc=epoch`)
+## 1. Epoch-based reclamation (implemented in `epoch/`, `--gc=epoch`)
 
 Goal: replace the stop-the-world cycle pass with a pass that runs on a background thread, so the
-mutator pauses only for short epoch boundaries (target: max pause < 1 ms on `bench/gc/micro`).
+mutator pauses only for short epoch boundaries (target: max pause < 1 ms on `bench/micro`).
 
 Design sketch (Bacon et al., "Concurrent Cycle Collection in Reference Counted Systems", 2001, adapted):
 - **Epochs.** The mutator logs RC operations on traced objects into a per-epoch buffer instead of applying
@@ -21,16 +23,17 @@ Design sketch (Bacon et al., "Concurrent Cycle Collection in Reference Counted S
   candidate roots, runs the synchronous trial deletion on its own snapshot, then the two safety tests from
   the paper (Sigma test: a cycle's external count is zero; Delta test: none of its members was modified in
   the epochs since it was found) before freeing. A cycle that fails a test is re-examined next epoch.
-- **What must change outside compiler/gc:** the codegen emits the barrier call (`rt_gc_write_barrier(obj,
-  old)`, a new kxgc.h hook, no-op inline for `default`), and RC on traced objects becomes deferred
+- **What must change outside this repository:** the ZKotlin codegen emits the barrier call (`rt_gc_write_barrier(obj,
+  old)`, a `kxgc.h` hook, no-op inline for collectors that do not use deferred RC), and RC on traced objects becomes deferred
   (counts in the header are only touched by the collector thread). Acyclic objects keep immediate RC.
 - **Freeing** happens on the collector thread: the tracing region allocator must be thread-safe
   (mimalloc is; the pool needs a per-thread free list or a return queue).
 
-Acceptance: `compiler/test.sh` + `compiler/gc/tests/run.sh` (incl. new tests: mutation during collection,
+Acceptance (as written when this lived in ZKotlin as `compiler/gc`, and `default` still meant `perceus`):
+`compiler/test.sh` + GC tests (incl. new tests: mutation during collection,
 cycles relinked across epochs, TSan build), upstream counts unchanged (PASS 2006 / MISCOMPILE 38 /
-CRASH 2) with `ZKOTLIN_GC=epoch`, `bench/gc/compare.sh default epoch`, `bench/gc/micro.sh default epoch`;
-max pause well below `incremental`, total time within noise of `default` on nkbench.
+CRASH 2) with `ZKOTLIN_GC=epoch`, `bench/compare.sh` / `bench/micro.sh` comparing `perceus` and `epoch`;
+max pause well below `incremental`, total time within noise of `perceus` on nkbench.
 
 Risks: deferred RC for traced objects changes memory timing (peak RSS up); barrier cost on store-heavy
 code (`lru`, `refpass`); needs pthreads in the runtime (no new dependency).
@@ -43,4 +46,4 @@ generated code, and frees go to a thread-local free list (or back to the owning 
 already uses size-class slabs (`common/regions.inc`); a TLAB version would make those slabs per-thread and
 expose an inline fast path through kxgc.h (`rt_alloc` / `rt_alloc_trace` as header-inline functions with
 an out-of-line refill). Needed anyway once the epoch collector frees on another thread. Measure with
-`bench/gc/micro.sh` (`alloc_throughput`, `short_lived`) and nkbench `alloc`, `trees`, `cycles`.
+`bench/micro.sh` (`alloc_throughput`, `short_lived`) and nkbench `alloc`, `trees`, `cycles`.

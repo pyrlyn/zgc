@@ -1,22 +1,22 @@
 # GC regression benchmarks (Zig harness)
 
-A `zig build test` gate for the epoch collector. It compiles the existing KotlinX GC benchmark programs
+A `zig build test` gate for the epoch collector. It compiles the existing ZKotlin GC benchmark programs
 with `bin/zkotlinc --gc=epoch` (and `--gc=boehm` for reference), runs each one, and **fails loudly**
-when a metric crosses its threshold. Every failure line names the benchmark, the metric and the numbers:
+when a metric crosses its threshold. This harness needs a ZKotlin checkout (`zkotlinc`). Every failure line names the benchmark, the metric and the numbers:
 
 ```
 !!! GC REGRESSION [wide_graph_churn] time: epoch 4712.000 ms > limit 4607.280 ms (baseline 4266.000, 10.5%; allowed 5% (epoch strongly beats Boehm) + 3% noise)
 !!! GC TARGET NOT MET [cyclic_garbage] peak RSS: epoch 4.10 MiB > Boehm target 3.40 MiB ...
 ```
 
-Zig 0.17 std + libc only (no new dependencies). The programs are the ones the shell scripts use:
-`bench/gc/micro/*.kt` and `bench/cases/{alloc,bigheap,cycles,lru}/kotlin/Main.kt`.
+Zig 0.17.1 std + libc only (no new dependencies). The programs are the ones the shell scripts use:
+`bench/micro/*.kt` in this repository, and `bench/cases/{alloc,bigheap,cycles,lru}/kotlin/Main.kt` in a ZKotlin checkout.
 
 ## Running
 
 ```sh
-mise install                     # repo root (pinned opt) and bench/gc/third_party/boehm (bdwgc; --gc=boehm via ../gcdir.sh)
-cd bench/gc/zig
+mise install                     # repo root (pinned Zig) and bench/third_party/boehm (bdwgc; --gc=boehm via ../gcdir.sh)
+cd bench/zig
 zig build test                   # all categories, median of 5 runs
 zig build test -Donly=cyclic_garbage,wide_graph_churn -Druns=9
 zig build test -Dnoise=0         # quiet machine: no noise margin
@@ -34,7 +34,7 @@ zig build update-baselines -Dcommit=$(git rev-parse --short HEAD)
 | `-Dbetter=F` | 0.05 | improvement that prints a "refresh baselines" note |
 | `-Dload-warn=L` | 4 | warn when the 1-minute load average exceeds `L` |
 | `-Donly=a,b` | all | benchmark names to run |
-| `-Droot=PATH` | auto | repository root (default: nearest parent of the cwd containing `bin/zkotlinc`) |
+| `-Droot=PATH` | auto | ZKotlin repository root (default: nearest parent of the cwd containing `bin/zkotlinc`) |
 
 Tests (one per category): allocation (`alloc_throughput`, `short_lived`, suite `alloc`), big live heaps
 (`live_heap_churn`, `big_live_churn`, `huge_live_churn`), `bigheap`, cyclic garbage (`cyclic_garbage`,

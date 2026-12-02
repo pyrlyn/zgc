@@ -91,7 +91,7 @@ Raw samples: [default-ops.json](default-ops.json). The requested 20%/20% target 
   exactly once, across three reuse rounds.
 - Zig formatting, `git diff --check`, and benchmark-runner Python compilation passed.
 
-This validates the native harness, not KotlinX compiler/runtime integration.
+This validates the native harness, not ZKotlin compiler/runtime integration.
 
 ## Reproduce
 

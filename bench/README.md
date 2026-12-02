@@ -1,29 +1,43 @@
 # GC benchmarks
 
-Reproducible comparisons of the `--gc` implementations ([compiler/gc](../../compiler/gc/README.md)).
-Run `mise install` in the repo and in `bench/gc/third_party/boehm` first (bdwgc for the benchmark-only `--gc=boehm`, wired in by `gcdir.sh`). Results go to `bench/results/gc/`.
+Comparisons of the `--gc` implementations in this repository.
 
-- `./compare.sh [gc ...]` (default `default boehm`): the whole KotlinX suite (`bench/nkbench.sh`: warm-up +
-  5 runs, mean of the middle 3) once per GC; prints a table, best value per row in bold.
-- `./micro.sh [gc ...]`: GC-only microbenchmarks in `micro/` (allocation throughput, many short-lived
-  objects, cyclic garbage, pauses with a large live cyclic heap): time, peak RSS (`/usr/bin/time -l`) and
-  the GC's own statistics (`KX_GC_STATS=1`: collections, total and max pause), one table per metric.
+## What runs in this tree
+
+These do not need `zkotlinc`:
+
+- Root `zig build bench` / `zig build --release=fast` and the native programs in [`native/`](native/) (`gc-ops-*`, plus churn, phases, drop, and cycles).
+- [`ops/`](ops/README.md): per-operation C microbenchmarks against [`kxgc.h`](../kxgc.h).
+- [`perf/`](perf/README.md): wall time and peak RSS for the C and Zig native suites. Kotlin suites are included when `ZKOTLIN_ROOT` points at a built ZKotlin checkout.
+
+Boehm (bdwgc) is a benchmark-only baseline: [`third_party/boehm/`](third_party/boehm/README.md).
+
+## Kotlin / end-to-end scripts
+
+`compare.sh`, `micro.sh`, `gcdir.sh`, and [`zig/`](zig/README.md) need a ZKotlin checkout (`zkotlinc`, `nkbench.sh`, and `runtime.c`). Run `mise install` in the repo and in `bench/third_party/boehm` first (bdwgc for the benchmark-only `--gc=boehm`, wired in by `gcdir.sh`).
+
+Those scripts still contain pre-extraction path strings (`compiler/gc`, `bench/gc`, `compiler/build`, `gc/gcdir.sh`, `gc/micro/*.kt`). They were written when this tree lived at `compiler/gc` and `bench/gc` inside ZKotlin, so invoking them from this repository as-is will not find those paths.
+
+Older result files and some script defaults also use the collector name `default`. At the time those files were written, that was `perceus`. ZKotlin's native default is now `epoch`, and `--gc=default` aliases that default.
+
+- `./compare.sh [gc ...]` (script default: `default boehm`): the ZKotlin nkbench suite (`bench/nkbench.sh`: warm-up + 5 runs, mean of the middle 3) once per GC; prints a table, best value per row in bold.
+- `./micro.sh [gc ...]`: GC-only microbenchmarks in `micro/` (allocation throughput, many short-lived objects, cyclic garbage, pauses with a large live cyclic heap): time, peak RSS (`/usr/bin/time -l`) and the GC's own statistics (`KX_GC_STATS=1`: collections, total and max pause), one table per metric.
 - `./table.py label=file ...`: the table builder used by both (also for before/after runs of `nkbench.sh`).
 
 ### Run time
 
-Where the ~1 h of a full `micro.sh default incremental epoch boehm` + `compare.sh` (same four) goes
+Where the ~1 h of a full `micro.sh perceus incremental epoch boehm` + `compare.sh` (same four) goes
 (2026-11-03 run): `micro.sh` ~50 min, `compare.sh` ~5 min. Every micro (case, GC) pair runs 8 times
-(warm-up, 5 timed, peak RSS, `KX_GC_STATS`), so `wide_graph_churn` alone is (100 s default + 194 s
-incremental) x 8 ≈ 39 min, and `huge_live_churn` default/incremental (~18 s) x 8 x 2 ≈ 5 min. Compiling is
+(warm-up, 5 timed, peak RSS, `KX_GC_STATS`), so `wide_graph_churn` alone is (100 s perceus + 194 s
+incremental) x 8 ≈ 39 min, and `huge_live_churn` perceus/incremental (~18 s) x 8 x 2 ≈ 5 min. Compiling is
 ~0.6 s per binary; `compare.sh` used to rebuild all 17 cases per GC in every round (204 serial builds ≈ 2 min).
 
 - Binaries are built once, in parallel (`BUILD_JOBS`, default 4), before any timed run, through the
-  content-addressed cache `bench/nkbuild.sh` (`compiler/build/nkcache/`; key = compiler binary, runtime and
+  content-addressed cache `bench/nkbuild.sh` (`compiler/build/nkcache/` in a ZKotlin checkout; key = compiler binary, runtime and
   GC sources, source file, flags; `NKBUILD_NOCACHE=1` rebuilds). Code and data are identical to a fresh
   build. No timed run overlaps a build; runs stay sequential and interleaved, iterations unchanged.
 - Opt-in only, for quick iterations (a skipped pair has no row, shown as "—", and no `record.py` entry):
-  `MICRO_SKIP="default:wide_graph_churn incremental:wide_graph_churn"` or `MICRO_MAX_S=60` (skip a pair
+  `MICRO_SKIP="perceus:wide_graph_churn incremental:wide_graph_churn"` or `MICRO_MAX_S=60` (skip a pair
   whose warm-up exceeds 60 s). Either cuts the full four-GC run from ~1 h to ~15 min.
 - Not done: running GCs in parallel. epoch uses background threads, so this would need a control run
   proving the medians stay within noise.
@@ -32,10 +46,11 @@ Close other heavy processes; results within ±3-5% are noise on a loaded machine
 
 ## Shared-edge traversal regression
 
-`compiler/gc/tests/archive/unit/traversal.c` checks live reference-count restoration, exact cycle reclamation,
+[`tests/archive/unit/traversal.c`](../tests/archive/unit/traversal.c) checks live reference-count restoration, exact cycle reclamation,
 and bounded traversal scratch space for a ring with 64 references per node to its successor. It also
-checks a queued sibling restored by ScanBlack. The Zig suite (`compiler/gc/tests/zig`, port `src/unit/traversal.zig`) runs it for `default` and
-`incremental` at `-O1`, `-O3`, and under ASan. From the repository root, benchmark a larger ring with:
+checks a queued sibling restored by ScanBlack. The Zig port (`tests/zig/src/unit/traversal.zig`) runs it for `perceus` and
+`incremental` at `-O1`, `-O3`, and under ASan. Compiling the C test still needs ZKotlin's
+`compiler/runtime/runtime.c`. The original command, from when this tree lived in ZKotlin, was:
 
 ```sh
 clang -O3 -Icompiler/gc compiler/gc/tests/archive/unit/traversal.c compiler/runtime/runtime.c -o /tmp/gc-traversal
@@ -52,7 +67,7 @@ medians of nine interleaved runs on 2026-10-31 were:
 | default | 16 MiB → 2 KiB | 40.8 → 23.0 | 39.93 → 15.99 | 20.37 → 8.46 |
 | incremental | 16 MiB → 2 KiB | 40.5 → 22.9 | 40.37 → 17.11 | 21.50 → 8.60 |
 
-This deliberately stresses shared edges; it is not a general workload speedup or a hard pause bound.
+In that table, `default` is the then-default collector (`perceus`). This deliberately stresses shared edges; it is not a general workload speedup or a hard pause bound.
 Seven interleaved runs of the existing `cycles`, `lru`, and `trees` Kotlin benchmarks retained their
 checksums; median kernel times changed from 49.09/116.79/122.86 ms to 48.45/113.50/122.10 ms, within
 the usual 3–5% noise. Other compiler tests were running during these measurements.
@@ -73,3 +88,4 @@ micro benchmarks incl. p50/p99/max pause and peak RSS) and `compare.sh epoch def
 The main tree needs `pause-percentiles.patch` applied (statistics only). Results:
 `bench/results/gc-main-vs-branch/` (`main-*`, `branch-*` before madvise, `branch-madvise-*` micro after it,
 `upstream-branch-<gc>.txt` upstream suite counts). Measured with machine load around 20: treat ±10% as noise.
+In that comparison, `default` is the then-default collector (`perceus`).

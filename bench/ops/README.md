@@ -1,6 +1,6 @@
 # GC per-operation micro-benchmarks
 
-`ops.c` drives the GC interface (`compiler/gc/kxgc.h`) the way generated code does for a possibly cyclic
+`ops.c` drives the GC interface ([`kxgc.h`](../../kxgc.h)) the way generated code does for a possibly cyclic
 class, one operation shape at a time; `./ops.sh [gc ...]` builds it per GC (`-DDEFERRED` for GCs with the
 `deferred` capability, i.e. epoch's log calls) and prints ns/op, median of 5 per run, median over
 `ROUNDS` interleaved rounds (`N` operations per repetition, `OP=<name>` runs one shape only).
@@ -14,8 +14,8 @@ class, one operation shape at a time; `./ops.sh [gc ...]` builds it per GC (`-DD
 
 ## Where lru's time went (2026-11-03)
 
-Apple M3 Max, load 8-11 (other jobs running: treat ±10% as noise). `lru` (bench/cases/lru): epoch 337 ms,
-boehm ~175, default ~90; epoch's GC pauses were only ~105 ms.
+Apple M3 Max, load 8-11 (other jobs running: treat ±10% as noise). `lru` (bench/cases/lru in ZKotlin): epoch 337 ms,
+boehm ~175, default ~90 (`default` here is the then-default collector, `perceus`); epoch's GC pauses were only ~105 ms.
 
 - Counting the log calls in lru (instrumented copy of epoch): 3M `get` calls make 22.9M `rt_gc_log_inc`,
   22.9M `rt_gc_log_dec`, 14.0M `rt_gc_write_barrier` (plus 8.8M with a null argument): ~20 log entries

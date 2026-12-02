@@ -2,24 +2,32 @@
 
 **All new GC tests are written in Zig, here.** This directory is a 1:1 port of
 [`../archive/run.sh`](../archive/run.sh) (archived; this suite replaces it) (C unit tests + Kotlin-program tests) plus new unit tests of the C interface,
-coverage and mutation testing. The original suite stays in place until the port is accepted; `compare.sh`
-checks that both produce the same results.
+coverage and mutation testing. It links the **C** collectors in this repository, not the Zig ports
+(those are `zig build test` at the repo root; see [`../native/README.md`](../native/README.md)).
+The original suite stays in [`../archive/run.sh`](../archive/run.sh); `compare.sh` checks that both
+produce the same results.
 
-Requirements: Zig 0.16+, the C compiler `run.sh` uses (`/usr/bin/clang` on macOS, or `$NK_CC`), and
-`compiler/build/zkotlinc.kexe` (built on first use, as by `run.sh`). No other dependencies.
+Requirements: official Zig **0.17.1** (pinned in the repo-root [`mise.toml`](../../mise.toml)), the C
+compiler `run.sh` uses (`/usr/bin/clang` on macOS, or `$NK_CC`), and, for Kotlin-program cases,
+`zkotlinc` plus ZKotlin's `compiler/runtime/runtime.c`. No other dependencies.
+
+The runner, `compare.sh`, `coverage.sh`, and `mutation/run.sh` still contain pre-extraction path
+strings (`compiler/gc`, `compiler/runtime`, `compiler/build`). They were written when this suite lived
+at `compiler/gc/tests/zig` inside ZKotlin. Kotlin-program cases and `compare.sh` need a ZKotlin
+checkout; invoking them from this repository as-is will not find those paths.
 
 ```
-cd compiler/gc/tests/zig
+cd tests/zig
 zig build gc                    # whole suite: ported cases + new gc-api tests (non-zero exit on any FAIL)
 zig build ported                # only the cases ported from run.sh (same output as run.sh)
-zig build mt                    # only the multithreaded collector test (plain -O1/-O3 + TSan), also run by compiler/test.sh
+zig build mt                    # only the multithreaded collector test (plain -O1/-O3 + TSan)
 # every test command has a timeout: KX_GC_TEST_TIMEOUT seconds (default 300, 0 = none); a hung one prints TIMEOUT and fails
-# compiler/gc/tests/zig/mutation/mt_locks.sh   # lock-removal mutants against the MT test (after zig build install)
+# tests/zig/mutation/mt_locks.sh   # lock-removal mutants against the MT test (after zig build install)
 zig build gc -Dgcs="perceus epoch"   # subset of collectors (GCS= works too)
 zig build test                  # unit tests of the suite's own helpers
 ./compare.sh                    # run.sh vs Zig port: full output + every unit program, byte for byte
 zig build coverage              # clang source-based coverage -> coverage/ (gitignored)
-mutation/run.sh compiler/gc/epoch/gc.c 20 && mutation/report.py ~/Grok/kotlinx-gc-zig-tests/mutants
+mutation/run.sh ../../epoch/gc.c 20 && mutation/report.py /path/to/mutants
 ```
 
 ## Layout
@@ -39,13 +47,15 @@ mutation/run.sh compiler/gc/epoch/gc.c 20 && mutation/report.py ~/Grok/kotlinx-g
 | `coverage.sh` | `zig build coverage` backend |
 | `mutation/run.sh`, `mutation/report.py` | source-level mutation testing of the GC C code against this suite |
 
-Unit-level tests are Zig objects exporting `main`, linked by the runner with `compiler/runtime/runtime.c`
-and one `compiler/gc/<name>/gc.c` using exactly the compiler and flags `run.sh` used (`-O1`/`-O3`, the
-`-DKX_CAP_*` defines, `config.sh` flags, ASan builds), so the collector code under test is compiled the same
-way. Capabilities that were `#ifdef KX_CAP_*` in the C tests reach the Zig tests as arguments.
+Unit-level tests are Zig objects exporting `main`, linked by the runner with ZKotlin's
+`compiler/runtime/runtime.c` and one `<name>/gc.c` using exactly the compiler and flags `run.sh` used
+(`-O1`/`-O3`, the `-DKX_CAP_*` defines, `config.sh` flags, ASan builds), so the collector code under
+test is compiled the same way. Capabilities that were `#ifdef KX_CAP_*` in the C tests reach the Zig
+tests as arguments.
 Kotlin-program tests (`../kt`, `../epoch`, `../incremental`) are inputs shared with `run.sh`: the runner
 compiles them with `zkotlinc` and checks stdout, exit status, `leak-check: OK` and the debug counters
-exactly as `run.sh` does. Scratch files go to `compiler/build/gc-zig-tmp-<pid>`, one per run so concurrent runs do not collide (`run.sh` uses `gc-tmp`).
+exactly as `run.sh` does. Scratch files go to `compiler/build/gc-zig-tmp-<pid>` in a ZKotlin checkout,
+one per run so concurrent runs do not collide (`run.sh` uses `gc-tmp`).
 
 ## Mapping (original -> port)
 
@@ -80,6 +90,7 @@ profiles with the `llvm-profdata` matching the C compiler (`xcrun` on macOS) and
 ## Mutation testing
 
 `mutation/run.sh FILE [MAX]` uses the shared `mutate.py` engine (`$MUTATE_PY`) to apply one source mutation
-at a time to a private copy of `compiler/gc` + `compiler/runtime` (never the checkout) and runs this suite
-there for the collectors that use the file. `mutation/report.py WORK` prints killed / timeout / survived per
+at a time to a private copy of the collectors and of ZKotlin's `compiler/runtime` (never the checkout) and
+runs this suite there for the collectors that use the file. The script still refers to those trees as
+`compiler/gc` + `compiler/runtime`. `mutation/report.py WORK` prints killed / timeout / survived per
 file and marks each survivor as on an uncovered line (coverage gap) or a covered one (assertion gap).
