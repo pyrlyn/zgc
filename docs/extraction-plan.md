@@ -42,10 +42,10 @@ projects together (see "Versioning").
 - **Build:** collectors stay single-file C translation units. `zkotlinc` keeps compiling
   `<gc dir>/<name>/gc.c` in the same `clang -O3 -flto` invocation as the runtime and the program, so the
   default collector is still inlined at no extra cost. No prebuilt library is required.
-- **Link / locate:** KotlinX finds the GC sources through `ZGC_DIR` (already supported;
+- **Link / locate:** KotlinX finds the GC sources through `ZKOTLIN_GC_DIR` (already supported;
   default `<runtime dir>/../gc`). After the move the default will point at the pinned checkout of the
   GC project (git submodule or a fetched source tree; to be decided when the move happens).
-- **Select:** unchanged: `--gc=<name>` / `--gc <name>` or `ZGC`.
+- **Select:** unchanged: `--gc=<name>` / `--gc <name>` or `ZKOTLIN_GC`.
 - **Tests:** the GC project runs its Zig suite (`zig build test`, C collectors linked through
   `@cImport`) and the Zig benchmarks on its own. Kotlin-level GC tests need a `zkotlinc` binary, which
   the GC project will take from a pinned KotlinX build or a `ZKOTLINC` path. KotlinX keeps running
