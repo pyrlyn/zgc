@@ -99,14 +99,14 @@ Paired Mac numbers for SHA `31bdbcf` live on the runner at
 
 | Piece | Why it stays |
 |---|---|
-| `tests/kt/*.kt`, `tests/epoch/*.kt`, `tests/incremental/*.kt` | Need `zkotlinc` + KotlinX runtime. Not in this repo. |
+| `tests/kt/*.kt`, `tests/epoch/*.kt`, `tests/incremental/*.kt` | Need `zkotlinc` + the ZKotlin runtime. Not in this repo. |
 | `bench/micro.sh`, `bench/compare.sh`, `bench/zig` | Need `zkotlinc` / `nkbench.sh`. Kotlin harnesses, not collectors. |
 | `bench/third_party/boehm` | Third-party C (bdwgc). Benchmark-only. |
 | `tests/zig/*` existing harness | Still links **C** collectors. Historical C-via-Zig suite. |
 | `tests/zig/mutation` | Mutates C source. |
 | epoch parallel MarkGray/Scan, incremental major, side-minor, early validation | C pause/RSS paths. Not claimed equivalent. Serial collector thread = `KX_GC_THREADS=1`. |
 | `RT_LEAKCHECK` / ASan region tags | Compiler-driven. |
-| KotlinX `runtime.c` | Lives in pyrlyn/kotlinx. Host stub matches its clock on macOS. |
+| ZKotlin `runtime.c` | Lives in [pyrlyn/zkotlin](https://github.com/pyrlyn/zkotlin). Host stub matches its clock on macOS. |
 
 ## incremental: interleaved trial deletion
 

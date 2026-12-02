@@ -1,9 +1,6 @@
 <h1><picture><source media="(prefers-color-scheme: dark)" srcset="brand/logo-dark.svg"><img src="brand/logo.svg" width="32" height="32" alt="" align="absmiddle"></picture> zgc: ZKotlin memory manager (GC)</h1>
 
-`zgc` (repository [pyrlyn/zgc](https://github.com/pyrlyn/zgc), formerly `pyrlyn/gc`; the Zig package is still `kxgc`) is the
-standalone home of the [ZKotlin](https://github.com/pyrlyn/zkotlin) garbage collectors, their tests and
-benchmarks. Extracted from `pyrlyn/kotlinx` (now [pyrlyn/zkotlin](https://github.com/pyrlyn/zkotlin)) at `9d9c1af` (`compiler/gc/` -> repository root,
-`bench/gc/` -> [`bench/`](bench/)) following [`docs/extraction-plan.md`](docs/extraction-plan.md).
+`zgc` ([pyrlyn/zgc](https://github.com/pyrlyn/zgc)) is the standalone home of the [ZKotlin](https://github.com/pyrlyn/zkotlin) garbage collectors, their tests and benchmarks. The Zig package name is `kxgc`.
 
 ## How consumers use this repository
 
@@ -13,13 +10,12 @@ update each consumer in the same pin-bump PR.
 
 [ZKotlin](https://github.com/pyrlyn/zkotlin) pins an exact commit of this repository as a Zig package
 (`kxgc` in `build.zig.zon`, with the content hash). After the package has been fetched once — or
-copied into Zig's global cache — `zig build` is offline: there is no git submodule and no network
+copied into Zig's global cache — `zig build` is offline: there is no network
 fetch on a normal build. ZKotlin builds the Zig collectors with `zig build gc-libs` (static
 `libgc-<name>.a`, using [`src/runtime_host.zig`](src/runtime_host.zig) so the collector links against
 ZKotlin's `compiler/runtime/runtime.c`) or `zig build gc-bc` (LLVM bitcode for `--target=js`).
 C collectors remain in this tree and can still be compiled together with the program
-(`--gc-runtime=c`). A git submodule at `compiler/gc` was used briefly after the extraction and is no
-longer the integration path.
+(`--gc-runtime=c`).
 
 Other consumers (for example [pyrlyn/stator](https://github.com/pyrlyn/stator)) depend on the same
 `kxgc` package the same way.
@@ -53,7 +49,7 @@ linked into every program.
 
 | `--gc=` | Implementation | Cycles | Notes |
 |---|---|---|---|
-| `perceus` | [`perceus/gc.c`](perceus/gc.c) | collected | Perceus-style RC + synchronous trial-deletion cycle collector over the tracing region (Bacon & Rajan). The original built-in GC, unchanged; it was named `default` until epoch became the default. |
+| `perceus` | [`perceus/gc.c`](perceus/gc.c) | collected | Perceus-style RC + synchronous trial-deletion cycle collector over the tracing region (Bacon & Rajan). The original built-in GC. |
 | `incremental` | [`incremental/gc.c`](incremental/gc.c) | collected | `perceus` with the root buffer processed in slices of 64 under a per-step time budget (`KX_GC_BUDGET_US`, default 500 us); falls back to one pass when a single slice already exceeds the budget. Steps are minor (stop at old objects) or major, with perceus' generation rules ([docs/architecture.md](docs/architecture.md#6-incremental-collector)). The Zig port ([`src/incremental.zig`](src/incremental.zig)) is another algorithm: trial deletion that leaves the counts alone and runs between any two objects of its work, so a step stays within the budget whatever the size of the live graph; it also runs as wasm32-wasi under JS ([docs/zig-port.md](docs/zig-port.md#incremental-interleaved-trial-deletion)). |
 | `epoch` | [`epoch/gc.c`](epoch/gc.c) | collected | **Default** (also `--gc=default`). Deferred RC for possibly cyclic objects: the program logs reference operations per epoch, a background thread applies them and runs concurrent cycle detection with Delta/Sigma validation. See [`docs/architecture.md`](docs/architecture.md#7-epoch-collector-deferred-rc-background-cycle-collection). |
 | `rc` | [`rc/gc.c`](rc/gc.c) | leak | Same RC and regions, no cycle collector. Baseline for the collector's cost. |
@@ -120,14 +116,12 @@ helper) are still read when the corresponding `ZKOTLIN_` name is unset or empty.
 
 ```sh
 bin/zkotlinc --gc=perceus Main.kt -o main    # or: --gc perceus
-ZKOTLIN_GC=rc bin/zkotlinc Main.kt -o main  # default when --gc is absent
+ZKOTLIN_GC=rc bin/zkotlinc Main.kt -o main  # when --gc is absent, this sets the collector
 bin/zkotlinc Main.kt -o main                 # epoch (no --gc, no ZKOTLIN_GC)
-bin/zkotlinc --gc=perceus Main.kt -o main    # the pre-epoch default collector
 ```
 
-ZKotlin's default is `DEFAULT_GC` in `compiler/src/driver/Main.kt` (`epoch`). `--gc=default` / `ZKOTLIN_GC=default`
-resolve to it. The old default collector is `perceus` (renamed from `default`; result files in `bench/results`
-recorded before the rename label it `default`).
+ZKotlin's native default is `DEFAULT_GC` in `compiler/src/driver/Main.kt` (`epoch`). `--gc=default` / `ZKOTLIN_GC=default`
+resolve to that default.
 
 `zkotlinc` compiles `<name>/gc.c` (C) or `src/<name>.zig` (Zig) together with the runtime and the program in one
 `clang -O3 -flto` invocation, so the default implementation is inlined exactly as before (no extra cost).
