@@ -87,14 +87,26 @@ fn capacity(cls: usize) u16 {
     return @intCast((PAGE - HDR) / (cls << RT_SIZE_CLASS_SHIFT));
 }
 
-/// Returns the start of a new chunk of `size` bytes.
-fn newChunk(size: usize) usize {
+// Deterministic unit-only injection. No production hook, environment switch
+// or global allocator replacement: exercised only at the new fallible edges.
+var test_fail_system_alloc = false;
+inline fn systemAllocDenied() bool {
+    return builtin.is_test and test_fail_system_alloc;
+}
+fn tryMalloc(size: usize) ?*anyopaque {
+    if (systemAllocDenied()) return null;
+    return c_std.malloc(size);
+}
+
+/// Returns the start of a new chunk, or null without invoking rt_panic.
+fn tryNewChunk(size: usize) ?usize {
+    if (systemAllocDenied()) return null;
     if (comptime is_wasm) {
         const page = @wasmMemoryGrow(0, size / WASM_PAGE);
-        if (page < 0) host.oom();
+        if (page < 0) return null;
         return @as(usize, @intCast(page)) * WASM_PAGE;
     }
-    const p = std.heap.page_allocator.rawAlloc(size, .fromByteUnits(PAGE), @returnAddress()) orelse host.oom();
+    const p = std.heap.page_allocator.rawAlloc(size, .fromByteUnits(PAGE), @returnAddress()) orelse return null;
     return @intFromPtr(p);
 }
 
@@ -162,26 +174,27 @@ const Pages = struct {
     unsorted: ?*anyopaque = null,
     found: ?*PageHdr = null,
 
-    fn take(self: *Pages, cls: usize) *PageHdr {
+    fn tryTake(self: *Pages, cls: usize) ?*PageHdr {
         if (self.empty == null) {
             if (!self.walking and self.handed >= self.kept + WALK_GAP) self.begin();
             if (self.walking) self.step();
         }
-        self.handed += PAGE;
         if (self.empty) |pg| {
+            self.handed += PAGE;
             self.empty = pg.next;
             if (pg.cls == cls) self.kept += PAGE;
             return pg;
         }
         if (self.chunk_ptr == self.chunk_end) {
             const size = chunkSize(self.carved);
-            const c = newChunk(size);
+            const c = tryNewChunk(size) orelse return null;
             self.chunk_ptr = c;
             self.chunk_end = c + size;
         }
         const pg = self.chunk_ptr;
         self.chunk_ptr = pg + PAGE;
         self.carved += 1;
+        self.handed += PAGE;
         return @ptrFromInt(pg);
     }
 
@@ -342,8 +355,25 @@ const Pool = struct {
     noinline fn allocSlow(id: usize, cls: usize) *anyopaque {
         const c = classAt(id * RT_CLASSES + cls - 1);
         while (true) {
-            refill(id, cls);
+            if (!tryRefill(id, cls, true)) host.oom();
             if (take(c, cls << RT_SIZE_CLASS_SHIFT)) |p| return p;
+        }
+    }
+
+    // The new RC try rail uses the same class/free representation. The
+    // legacy fast path remains non-optional and its grow-hook behavior stays.
+    fn tryAlloc(self: *Pool, size: i64, n: usize) ?*anyopaque {
+        if (n > RT_CLASSES << RT_SIZE_CLASS_SHIFT) return tryMalloc(n);
+        const cls = classOf(size); // n was checked positive and small
+        const c = &self.classes[cls];
+        while (true) {
+            if (take(c, cls << RT_SIZE_CLASS_SHIFT)) |p| return p;
+            if (!tryRefill(self.id, cls, false)) {
+                // A page walk may have returned reusable blocks to this
+                // class before system growth failed. Use them rather than
+                // reporting an avoidable OOM.
+                return take(c, cls << RT_SIZE_CLASS_SHIFT);
+            }
         }
     }
 
@@ -361,14 +391,14 @@ const Pool = struct {
 
     /// The class has neither a free block nor room for another in its page (the rest, less than one
     /// block, is abandoned as in C pool_alloc): it gets a free block, or a page from the stock or a
-    /// chunk to bump through. It takes the pool's index rather than its address and returns nothing:
-    /// the compiler cannot tell what a call returns or keeps from an object (see `Pages.class`).
-    noinline fn refill(id: usize, cls: usize) void {
+    /// chunk to bump through. Takes the pool index rather than its address; returns only whether
+    /// progress was possible, not an object address (see `Pages.class`).
+    noinline fn tryRefill(id: usize, cls: usize, comptime allow_hook: bool) bool {
         const i = id * RT_CLASSES + cls - 1;
         const c = classAt(i);
-        if (pages.empty == null) if (grow_hook) |hook| {
+        if (comptime allow_hook) if (pages.empty == null) if (grow_hook) |hook| {
             hook();
-            if (c.free != null or @intFromPtr(c.end) - @intFromPtr(c.ptr) >= cls << RT_SIZE_CLASS_SHIFT) return;
+            if (c.free != null or @intFromPtr(c.end) - @intFromPtr(c.ptr) >= cls << RT_SIZE_CLASS_SHIFT) return true;
         };
         // A walk holds this class's free blocks: use those it has not sorted yet. A block taken
         // there is live when the walk counts its page.
@@ -377,21 +407,22 @@ const Pool = struct {
                 pages.unsorted = link(p).*;
                 link(p).* = null;
                 c.free = p;
-                return;
+                return true;
             }
             // All sorted. The walk goes on only when the stock is empty, and emptied pages now
             // reach the stock while a class is being sorted: the class takes the free blocks of
             // its other pages back here, before it takes a page.
             pages.finish(c, cls);
             pages.class = NO_CLASS;
-            if (c.free != null) return;
+            if (c.free != null) return true;
         }
-        const pg = pages.take(cls);
+        const pg = pages.tryTake(cls) orelse return false;
         pg.* = .{ .next = null, .prev = null, .walk = 0, .cls = @intCast(cls), .nfree = 0, .head = 0, .tail = 0 };
         const base: [*]u8 = @ptrCast(pg);
         c.page = pg;
         c.ptr = base + HDR;
         c.end = base + PAGE;
+        return true;
     }
 };
 
@@ -494,6 +525,30 @@ pub fn rtAlloc(size: i64) *anyopaque {
     }
     if (comptime rc_pooled) return rc_pool.alloc(size);
     return host.malloc(@intCast(size));
+}
+
+/// Fallible acyclic allocation for the plain Zig RC collector. The caller
+/// owns a successful block, frees it via rtFree with exactly the same size,
+/// and initializes its object header as with rtAlloc. No object or leak
+/// counters are published until memory has been acquired.
+pub fn rtTryAlloc(size: i64) ?*anyopaque {
+    if (size <= 0) return null;
+    const n = std.math.cast(usize, size) orelse return null;
+    if (RT_LEAKCHECK) {
+        const full = std.math.add(usize, n, RG_PREFIX) catch return null;
+        const raw = tryMalloc(full) orelse return null;
+        const p = rgTag(raw, RG_RC);
+        ensureReport();
+        leak.add(1);
+        counters.alloc[RG_INDEX_RC] += 1;
+        return p;
+    }
+    if (comptime rc_pooled) {
+        // rtFree uses classOf(size), whose rounding must also be representable.
+        if (n > std.math.maxInt(usize) - 7) return null;
+        return rc_pool.tryAlloc(size, n);
+    }
+    return tryMalloc(n);
 }
 
 pub fn rtFree(p: ?*anyopaque, size: i64) void {
@@ -599,6 +654,101 @@ pub fn memFree(p: ?*anyopaque) void {
 
 pub fn notDeferred(what: [*:0]const u8) noreturn {
     host.rt_panic(what);
+}
+
+extern var zgc_test_leak_live: i64;
+
+test "fallible RC allocation failure is transactional and retryable" {
+    const before = counters;
+    const live_before = zgc_test_leak_live;
+    // Large block uses malloc even in pooled mode. Inject only the actual
+    // fallible system edge, not a fabricated result at the public API.
+    test_fail_system_alloc = true;
+    defer test_fail_system_alloc = false;
+    try std.testing.expect(rtTryAlloc(0) == null);
+    try std.testing.expect(rtTryAlloc(-1) == null);
+    try std.testing.expect(rtTryAlloc(4096) == null);
+    if (@sizeOf(usize) < @sizeOf(i64)) {
+        try std.testing.expect(rtTryAlloc(std.math.maxInt(i64)) == null);
+    }
+    try std.testing.expectEqualDeep(before, counters);
+    try std.testing.expectEqual(live_before, zgc_test_leak_live);
+    test_fail_system_alloc = false;
+    const p = rtTryAlloc(4096) orelse return error.UnexpectedAllocationFailure;
+    const word: *u64 = @ptrCast(@alignCast(p));
+    word.* = 0x123456789abcdef0;
+    try std.testing.expectEqual(@as(u64, 0x123456789abcdef0), word.*);
+    if (RT_LEAKCHECK) {
+        try std.testing.expectEqual(before.alloc[RG_INDEX_RC] + 1, counters.alloc[RG_INDEX_RC]);
+        try std.testing.expectEqual(live_before + 1, zgc_test_leak_live);
+    }
+    rtFree(p, 4096);
+    if (RT_LEAKCHECK) {
+        try std.testing.expectEqual(before.free[RG_INDEX_RC] + 1, counters.free[RG_INDEX_RC]);
+        try std.testing.expectEqual(live_before, zgc_test_leak_live);
+    } else try std.testing.expectEqualDeep(before, counters);
+}
+
+test "fallible chunk failure does not publish page or handed counters" {
+    var fresh = Pages{};
+    test_fail_system_alloc = true;
+    defer test_fail_system_alloc = false;
+    try std.testing.expect(fresh.tryTake(4) == null);
+    try std.testing.expectEqual(@as(usize, 0), fresh.carved);
+    try std.testing.expectEqual(@as(usize, 0), fresh.handed);
+    try std.testing.expectEqual(@as(usize, 0), fresh.chunk_ptr);
+    try std.testing.expectEqual(@as(usize, 0), fresh.chunk_end);
+    try std.testing.expect(fresh.empty == null);
+}
+
+test "fallible pooled small allocation is compatible with legacy free list" {
+    if (RT_LEAKCHECK or !rc_pooled) return error.SkipZigTest;
+    const size = 32;
+    const p = rtTryAlloc(size) orelse return error.UnexpectedAllocationFailure;
+    rtFree(p, size);
+    test_fail_system_alloc = true;
+    defer test_fail_system_alloc = false;
+    // The fallible rail still uses available blocks when system growth fails.
+    const q = rtTryAlloc(size) orelse return error.UnexpectedAllocationFailure;
+    try std.testing.expectEqual(p, q);
+    rtFree(q, size);
+    test_fail_system_alloc = false;
+    const old = rtAlloc(size);
+    try std.testing.expectEqual(q, old);
+    rtFree(old, size);
+}
+
+test "pooled try allocation exhausts existing pages without abort and recovers" {
+    if (RT_LEAKCHECK or !rc_pooled) return error.SkipZigTest;
+    const size = 256;
+    // Ensure at least one page exists, then prohibit acquiring new chunks.
+    const first = rtTryAlloc(size) orelse return error.UnexpectedAllocationFailure;
+    rtFree(first, size);
+    var held: [2 * CHUNK / size + 64]*anyopaque = undefined;
+    var count: usize = 0;
+    test_fail_system_alloc = true;
+    defer {
+        for (held[0..count]) |p| rtFree(p, size);
+        test_fail_system_alloc = false;
+    }
+    while (count < held.len) {
+        const p = rtTryAlloc(size) orelse break;
+        held[count] = p;
+        count += 1;
+    }
+    try std.testing.expect(count > 0 and count < held.len);
+    // Another attempt may finish a pool walk, but no new page or object
+    // can be delivered by the denied system allocation.
+    const carved_before_retry = pages.carved;
+    try std.testing.expect(rtTryAlloc(size) == null);
+    try std.testing.expectEqual(carved_before_retry, pages.carved);
+    count -= 1;
+    const released = held[count];
+    rtFree(released, size);
+    const recovered = rtTryAlloc(size) orelse return error.PoolDidNotRecover;
+    try std.testing.expectEqual(released, recovered);
+    held[count] = recovered;
+    count += 1;
 }
 
 test "pool reuses same size class" {

@@ -41,6 +41,14 @@ typedef struct {
 
 // ---- objects ----
 void *rt_alloc(int64_t size);                 /* acyclic object (count 1 set by caller) */
+/* Optional extension provided by the Zig plain-RC archive only (not C
+ * collectors, traced/epoch/perceus/incremental/compact variants).
+ * Valid positive size: returns an uninitialized acyclic object block or
+ * NULL on OOM/unrepresentable size, never calls rt_panic for that failure.
+ * Nonpositive sizes also return NULL. On success initialize the header as
+ * for rt_alloc and release with rt_free(p,size). Do not free NULL.
+ * On failure no object/leak allocation is recorded. */
+void *rt_rc_try_alloc(int64_t size);
 void rt_free(void *p, int64_t size);          /* acyclic object whose count reached zero */
 void *rt_alloc_trace(int64_t size);           /* possibly cyclic object */
 void rt_free_trace(void *p, int64_t size);    /* possibly cyclic object whose count reached zero */
