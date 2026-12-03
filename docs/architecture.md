@@ -347,8 +347,8 @@ The unit test `gc_unit.c`
 
 | variable | effect |
 |---|---|
-| `ZKOTLIN_GC` | compile time: default for `--gc` |
-| `ZKOTLIN_GC_DIR` | compile time: directory with implementations (default `<runtime>/../gc`) |
+| `ZGC` | compile time: default for `--gc` (deprecated fallbacks: `ZKOTLIN_GC`, `NEWKOTLIN_GC`) |
+| `ZGC_DIR` | compile time: directory with implementations (default `<runtime>/../gc`; deprecated fallbacks: `ZKOTLIN_GC_DIR`, `NEWKOTLIN_GC_DIR`) |
 | `KX_GC_STATS=1` | run time: print `gc-stats: gc=... collections=... reclaimed=... pause_total=... pause_max=...` (ms) at exit |
 | `KX_GC_BUDGET_US` | run time, `incremental` only: per-step budget in microseconds (default 500) |
 | `KX_GC_FREE_BUDGET_US` | run time, `epoch` only: time per epoch boundary for freeing returned objects (default half of `KX_GC_TARGET_PAUSE_US`: 1500; Zig port: a quarter of its 1000, 250) |

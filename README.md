@@ -144,8 +144,8 @@ Paired Mac Zig timings are not in this repo yet. Linux VM logs are not Mac.
 
 | variable | when | effect |
 |---|---|---|
-| `ZKOTLIN_GC` | compile | default for `--gc` (unset: `epoch`) |
-| `ZKOTLIN_GC_DIR` | compile | directory with implementations |
+| `ZGC` | compile | default for `--gc` (unset: `epoch`) |
+| `ZGC_DIR` | compile | directory with implementations |
 | `KX_GC_STATS=1` | run | print GC statistics to stderr at exit |
 | `KX_GC_BUDGET_US` | run | per-step budget of `incremental` (default 500). In the Zig port a step is the budget plus one batch of candidates, see [docs/zig-port.md](docs/zig-port.md#incremental-interleaved-trial-deletion) |
 | `KX_GC_FREE_BUDGET_US` | run | `epoch`: freeing budget per epoch boundary (default half of `KX_GC_TARGET_PAUSE_US`: 1500; in the Zig port a quarter of the target, which defaults to 1000: 250) |
@@ -155,24 +155,26 @@ Paired Mac Zig timings are not in this repo yet. Linux VM logs are not Mac.
 | `KX_GC_EARLY_SCAN` | run | C `epoch`: queued log entries early validation may scan for a candidate batch before it waits for the queue (default 32 x 32768; 0 disables early validation) |
 | `KX_GC_EARLY_SCAN_PER_MEMBER` | run | C `epoch`: at most this many queued entries per batch member, too (default 2; 0: no such bound) |
 
-`ZKOTLIN_GC` and `ZKOTLIN_GC_DIR` are the canonical names used by `zkotlinc`. The deprecated
-`NEWKOTLIN_GC` and `NEWKOTLIN_GC_DIR` names (and `NEWKOTLIN_BDWGC_DIR` for the Boehm benchmark
-helper) are still read when the corresponding `ZKOTLIN_` name is unset or empty.
+`ZGC` and `ZGC_DIR` are the canonical names used by `zkotlinc`. The deprecated `ZKOTLIN_GC` and `ZKOTLIN_GC_DIR`
+names, and after them `NEWKOTLIN_GC` and `NEWKOTLIN_GC_DIR`, are still read when the new name is unset or empty.
+(`ZKOTLIN_BDWGC_DIR`, with `NEWKOTLIN_BDWGC_DIR` as its fallback, is the Boehm benchmark helper's variable.)
 
 ## Selecting an implementation
 
 ```sh
 bin/zkotlinc --gc=perceus Main.kt -o main    # or: --gc perceus
-ZKOTLIN_GC=rc bin/zkotlinc Main.kt -o main  # when --gc is absent, this sets the collector
-bin/zkotlinc Main.kt -o main                 # epoch (no --gc, no ZKOTLIN_GC)
+ZGC=rc bin/zkotlinc Main.kt -o main          # default when --gc is absent
+bin/zkotlinc Main.kt -o main                 # epoch (no --gc, no ZGC)
+bin/zkotlinc --gc=perceus Main.kt -o main    # the pre-epoch default collector
 ```
 
-ZKotlin's native default is `DEFAULT_GC` in `compiler/src/driver/Main.kt` (`epoch`). `--gc=default` / `ZKOTLIN_GC=default`
-resolve to that default.
+ZKotlin's native default is `DEFAULT_GC` in `compiler/src/driver/Main.kt` (`epoch`). `--gc=default` / `ZGC=default`
+resolve to that default. The old default collector is `perceus` (renamed from `default`; result files in `bench/results`
+recorded before the rename label it `default`).
 
 `zkotlinc` compiles `<name>/gc.c` (C) or `src/<name>.zig` (Zig) together with the runtime and the program in one
 `clang -O3 -flto` invocation, so the default implementation is inlined exactly as before (no extra cost).
-`ZKOTLIN_GC_DIR` overrides the directory with implementations (default: `<runtime dir>/../gc`).
+`ZGC_DIR` overrides the directory with implementations (default: `<runtime dir>/../gc`).
 
 ## Interface (`kxgc.h`)
 
