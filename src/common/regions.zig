@@ -368,7 +368,12 @@ const Pool = struct {
         const c = &self.classes[cls];
         while (true) {
             if (take(c, cls << RT_SIZE_CLASS_SHIFT)) |p| return p;
-            if (!tryRefill(self.id, cls, false)) return null;
+            if (!tryRefill(self.id, cls, false)) {
+                // A page walk may have returned reusable blocks to this
+                // class before system growth failed. Use them rather than
+                // reporting an avoidable OOM.
+                return take(c, cls << RT_SIZE_CLASS_SHIFT);
+            }
         }
     }
 
