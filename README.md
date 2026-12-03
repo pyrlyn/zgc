@@ -210,3 +210,9 @@ Benchmarks comparing implementations: [`bench/`](bench/README.md).
 ## License
 
 Apache License 2.0 — see [LICENSE](LICENSE).
+
+For embedders of the **plain Zig RC** archive, the optional
+[`rt_rc_try_alloc` API](docs/FALLIBLE_RC.md) returns NULL on allocation
+failure rather than invoking the existing fatal OOM callback. Successful
+blocks use the original `rt_free` path. Existing APIs and collector
+selection are unchanged.

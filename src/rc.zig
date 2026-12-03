@@ -10,6 +10,12 @@ pub const caps = .{ .cycles = false, .precise = true, .asan = true, .deferred = 
 pub export fn rt_alloc(size: i64) ?*anyopaque {
     return regions.rtAlloc(size);
 }
+/// Explicit opt-in for a consumer that can handle allocation failure. Only
+/// the plain Zig RC archive exports this symbol; existing rt_alloc callers
+/// keep their fatal OOM contract.
+pub export fn rt_rc_try_alloc(size: i64) ?*anyopaque {
+    return regions.rtTryAlloc(size);
+}
 pub export fn rt_free(p: ?*anyopaque, size: i64) void {
     regions.rtFree(p, size);
 }

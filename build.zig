@@ -345,6 +345,26 @@ pub fn build(b: *std.Build) void {
         link_step.dependOn(&run_link.step);
         test_step.dependOn(&run_link.step);
         libs_step.dependOn(&lib.step);
+        // first_lib is plain RC when all collectors or RC alone are selected.
+        // Other archives intentionally do not expose the optional try ABI.
+        if (only == null or std.mem.eql(u8, only.?, "rc")) {
+            const fallible_link = b.addExecutable(.{
+                .name = "fallible-rc-link",
+                .root_module = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true }),
+            });
+            fallible_link.root_module.addCSourceFiles(.{
+                .files = &.{ "tests/native/fallible_rc_link.c", "tests/native/runtime_host_stub.c" },
+                .flags = &.{"-std=c11"},
+            });
+            fallible_link.root_module.addIncludePath(b.path("."));
+            fallible_link.root_module.linkLibrary(lib);
+            const run_fallible = b.addRunArtifact(fallible_link);
+            run_fallible.has_side_effects = true;
+            const fallible_step = b.step("test-fallible-rc", "Run unit failure injection and actual RC C ABI link");
+            fallible_step.dependOn(&run_regions_unit.step);
+            fallible_step.dependOn(&run_fallible.step);
+            test_step.dependOn(&run_fallible.step);
+        }
     };
 
     // Building the archives and bitcode is part of the default test (skipped on wasm cross-builds:
