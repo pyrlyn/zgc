@@ -36,6 +36,10 @@ jobs:
       - run: zig build test -Dleakcheck --summary all
       - run: zig build test -Dpool --summary all
       - run: zig build test -Dplain-malloc --summary all
+      - run: zig build test -Dgc=perceus -Dperceus-generations=false --summary all
+      - run: zig build test -Dgc=perceus -Dperceus-generations=false -Dleakcheck --summary all
+      - run: zig build test -Dgc=perceus -Dperceus-generations=false -Dpool --summary all
+      - run: zig build test -Dgc=perceus -Dperceus-generations=false -Dplain-malloc --summary all
       - name: Cancel whole run on failure
         if: failure()
         shell: bash

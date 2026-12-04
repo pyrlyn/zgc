@@ -83,6 +83,10 @@ pub inline fn isOld(o: *anyopaque) bool {
 }
 
 pub fn TrialDeletion(comptime claim_skips_buffered: bool) type {
+    return TrialDeletionWithGenerations(claim_skips_buffered, true);
+}
+
+pub fn TrialDeletionWithGenerations(comptime claim_skips_buffered: bool, comptime generations_enabled: bool) type {
     return struct {
         const Self = @This();
 
@@ -154,12 +158,12 @@ pub fn TrialDeletion(comptime claim_skips_buffered: bool) type {
         }
 
         inline fn skipsOld(self: *Self, o: *anyopaque) bool {
-            return self.minor and isOld(o);
+            return generations_enabled and self.minor and isOld(o);
         }
 
         pub fn scanBlack(self: *Self, o: *anyopaque) void {
             obj.setColor(o, obj.BLACK);
-            obj.header(o).* |= OLD_BIT;
+            if (generations_enabled) obj.header(o).* |= OLD_BIT;
             self.blacken.push(o);
             while (self.blacken.len != 0) {
                 const x = self.blacken.pop().?;
@@ -176,7 +180,7 @@ pub fn TrialDeletion(comptime claim_skips_buffered: bool) type {
             obj.header(ch).* += 1;
             if (obj.color(ch) != obj.BLACK and !self.skipsOld(ch)) {
                 obj.setColor(ch, obj.BLACK);
-                obj.header(ch).* |= OLD_BIT;
+                if (generations_enabled) obj.header(ch).* |= OLD_BIT;
                 self.blacken.push(ch);
             }
         }
@@ -307,6 +311,7 @@ pub fn TrialDeletion(comptime claim_skips_buffered: bool) type {
         /// is a possible root. The live ones are buffered first: a release may reach them, and a buffered
         /// object is not freed under this list. One at zero is reachable from none of them.
         pub fn releaseLost(self: *Self, possible_root: *const fn (?*anyopaque) callconv(.c) void) void {
+            if (!generations_enabled) return;
             var dead: usize = 0;
             var i: usize = 0;
             while (i < self.lost.len) : (i += 1) {
