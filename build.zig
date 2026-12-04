@@ -17,6 +17,7 @@ const all_gcs = [_][]const u8{ "rc", "perceus", "incremental", "epoch", "compact
 
 /// Attach the leak-check hook module to a consumer-built collector library.
 pub fn configureCollector(b: *std.Build, lib: *std.Build.Step.Compile, with_leakcheck: bool) void {
+    const with_perceus_generations = b.option(bool, "perceus-generations", "Enable generational mode in the Zig Perceus collector") orelse true;
     const options = b.addOptions();
     options.addOption(bool, "leakcheck", with_leakcheck);
     options.addOption(bool, "pool", false);
@@ -37,6 +38,7 @@ pub fn build(b: *std.Build) void {
     options.addOption(bool, "leakcheck", with_leakcheck);
     options.addOption(bool, "pool", with_pool);
     options.addOption(bool, "plain_malloc", with_plain_malloc);
+    options.addOption(bool, "perceus_generations", with_perceus_generations);
     const host_options = b.createModule(.{ .root_source_file = b.path("src/lib/host_options.zig") });
     host_options.addImport("gc_options", options.createModule());
     const leakcheck = b.createModule(.{ .root_source_file = b.path("src/lib/leakcheck.zig") });

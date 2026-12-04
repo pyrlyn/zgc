@@ -241,6 +241,37 @@ fn apiTrialDeletion() void {
     if (gc.caps.precise) check(freed == R, "drop outside reference");
 }
 
+/// Ordinary live-cycle restoration and reclamation preserve upper consumer
+/// metadata when the embedded Perceus collector is configured without generations.
+fn embeddedPerceusMetadata() void {
+    if (comptime @hasDecl(gc, "consumer_metadata_mask")) {
+        if (comptime !gc.generations_enabled) {
+            const mask: u64 = ~((@as(u64, 1) << 35) - 1);
+            check(gc.consumer_metadata_mask == mask, "embedded Perceus metadata contract");
+            freed = 0;
+            const a = newObj(11);
+            const b = newObj(22);
+            const tag_a: u64 = 0xa5a5a5a000000000 & mask;
+            const tag_b: u64 = 0x5a5a5a5800000000 & mask;
+            a.hdr |= tag_a;
+            b.hdr |= tag_b;
+            a.next = b;
+            b.next = a;
+            a.hdr += 1;
+            b.hdr += 1;
+            objRel(a);
+            gc.rt_gc_collect();
+            check(freed == 0 and a.val == 11 and b.val == 22, "embedded referenced cycle survives");
+            check(a.hdr & mask == tag_a and b.hdr & mask == tag_b, "embedded upper metadata preserved");
+            check(countOf(a) == 1 and countOf(b) == 2, "embedded reference counts restored");
+            objRel(b);
+            gc.rt_gc_collect();
+            check(freed == 2, "embedded garbage reclaimed");
+            std.debug.print("embedded Perceus metadata invariants checked\n", .{});
+        }
+    }
+}
+
 fn apiDeferred() void {
     if (!gc.caps.deferred) return;
     gc.rt_gc_collect();
@@ -1238,6 +1269,7 @@ pub fn main() u8 {
         selfCycles();
         apiImmediate();
         apiTrialDeletion();
+        embeddedPerceusMetadata();
         if (std.mem.eql(u8, gname, "perceus") or std.mem.eql(u8, gname, "incremental")) {
             traversal(4096);
             rootBufferReuse();

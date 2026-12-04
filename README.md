@@ -74,6 +74,7 @@ The native Zig suite is standalone in this repository (official Zig **0.17.1**):
 zig version                         # must print 0.17.1
 zig build test                      # native suite, all collectors, plus gc-libs / gc-bc / runtime_host link
 zig build test -Dgc=perceus         # one collector
+zig build test -Dgc=perceus -Dperceus-generations=false # explicit embedded metadata mode
 zig build test -Dleakcheck          # region tags, counters, traversal validation
 zig build test -Dpool               # pool the RC region natively
 zig build test -Dplain-malloc       # malloc for the tracing region (and RC on wasm)
@@ -84,6 +85,17 @@ zig build --release=fast
 ```
 
 Language-specific integration tests belong in their consuming projects. In particular, the Kotlin fixtures and compiler-based harnesses are maintained in [ZKotlin native/gc/c](https://github.com/pyrlyn/zkotlin/tree/main/native/gc/c). Existing consumer pins remain immutable; update them through tested consumer PRs.
+
+### Embedded Zig Perceus header metadata
+
+By default every collector owns upper header bits beyond the common count/color/
+buffered fields. A runtime that owns these bits can explicitly select the
+non-generational **Zig Perceus** mode (`-Dperceus-generations=false`) and import
+the matching module with `gc_options.perceus_generations = false`. In this mode,
+trial deletion remains synchronous and precise, but it neither interprets nor
+writes bits 35–63. The module exports `generations_enabled` and
+`consumer_metadata_mask` so embedders can verify the contract at compile time.
+This option does not change other collectors or the default mode.
 
 ## Overview
 
