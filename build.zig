@@ -17,7 +17,6 @@ const all_gcs = [_][]const u8{ "rc", "perceus", "incremental", "epoch", "compact
 
 /// Attach the leak-check hook module to a consumer-built collector library.
 pub fn configureCollector(b: *std.Build, lib: *std.Build.Step.Compile, with_leakcheck: bool) void {
-    const with_perceus_generations = b.option(bool, "perceus-generations", "Enable generational mode in the Zig Perceus collector") orelse true;
     const options = b.addOptions();
     options.addOption(bool, "leakcheck", with_leakcheck);
     options.addOption(bool, "pool", false);
@@ -34,6 +33,7 @@ pub fn build(b: *std.Build) void {
     const with_leakcheck = b.option(bool, "leakcheck", "Enable C runtime leak-check ABI hooks") orelse false;
     const with_pool = b.option(bool, "pool", "Enable pooled RT allocations") orelse false;
     const with_plain_malloc = b.option(bool, "plain-malloc", "Use malloc for tracing allocations") orelse false;
+    const with_perceus_generations = b.option(bool, "perceus-generations", "Enable generational mode in the Zig Perceus collector") orelse true;
     const options = b.addOptions();
     options.addOption(bool, "leakcheck", with_leakcheck);
     options.addOption(bool, "pool", with_pool);
