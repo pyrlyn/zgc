@@ -23,6 +23,7 @@ pins to immutable legacy commits are unaffected by this change.
 
 Kotlin-only programs, expected outputs and compiler-driven harnesses are
 maintained in [ZKotlin native/gc/c](https://github.com/pyrlyn/zkotlin/tree/main/native/gc/c).
-The native ZGC tests and C reference unit sources stay in ZGC. Frozen benchmark
-artifacts retain their original names, hashes and environment settings; reproduce
-them at their recorded commit rather than interpreting them as new measurements.
+The native ZGC tests and C reference unit sources stay in ZGC. Frozen benchmark logs retain their names, hashes and environment settings. The
+reference host source moved to common/standalone_host.c; its historical copy
+remains available at the recorded git revision. Reproduce historical runs at
+that revision rather than interpreting them as new measurements.
