@@ -98,7 +98,7 @@ pub fn build(b: *std.Build) void {
     });
     host_fast.addImport("host_options", host_options);
 
-    const lib_opt: std.builtin.Optimize = .fast;
+    const lib_opt = b.option(std.builtin.Optimize, "gc-lib-optimize", "Optimize consumer static GC archives (default: fast)") orelse .fast;
     // The gc-bc bitcode (--target=js) is ReleaseSmall: JS size matters there, and the collector's hot helpers are
     // `inline fn`, so it runs as fast as ReleaseFast.
     const bc_opt: std.builtin.Optimize = .small;
