@@ -1,6 +1,6 @@
-<h1><picture><source media="(prefers-color-scheme: dark)" srcset="brand/logo-dark.svg"><img src="brand/logo.svg" width="32" height="32" alt="" align="absmiddle"></picture> zgc: ZKotlin memory manager (GC)</h1>
+<h1><picture><source media="(prefers-color-scheme: dark)" srcset="brand/logo-dark.svg"><img src="brand/logo.svg" width="32" height="32" alt="" align="absmiddle"></picture> zgc: General-purpose garbage collector (GC)</h1>
 
-`zgc` ([pyrlyn/zgc](https://github.com/pyrlyn/zgc)) is the standalone home of the [ZKotlin](https://github.com/pyrlyn/zkotlin) garbage collectors, their tests and benchmarks. The Zig package name is `kxgc`.
+`zgc` ([pyrlyn/zgc](https://github.com/pyrlyn/zgc)) is a general-purpose garbage collection and memory management library implemented in Zig and C. It provides interchangeable collectors for language runtimes and native applications that implement the object and ownership contract in [`kxgc.h`](kxgc.h). Existing integrations include [ZKotlin](https://github.com/pyrlyn/zkotlin) and [Stator](https://github.com/pyrlyn/stator). The Zig package name remains `kxgc` for compatibility.
 
 ## Benchmarks
 
