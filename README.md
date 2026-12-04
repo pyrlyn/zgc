@@ -204,8 +204,10 @@ Use **Actions → Release → Run workflow** on `main`:
 2. Review and merge the PR through the normal checks, then wait for **CI** on
    the exact merged commit in `main`.
 3. Run the workflow again with `publish` and the merged version PR number.
-   It checks version agreement, ancestry, PR contents, and both exact Linux and
-   macOS CI jobs before creating an immutable tag target and GitHub Release.
+   It requires that this PR is an ancestor of the current main, the version is
+   unchanged, and both Linux/macOS CI jobs succeeded on that exact current main
+   push commit. It tags that verified commit, including any later approved fixes;
+   a change to main during dispatch/checks fails closed.
 
 The repository must permit Actions to create pull requests. No release is
 published by the preparation step, and the workflow does not merge PRs.

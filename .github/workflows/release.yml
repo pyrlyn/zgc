@@ -92,20 +92,29 @@ jobs:
           [[ "$RELEASE_PR" =~ ^[1-9][0-9]*$ ]]
           pr=$(gh pr view "$RELEASE_PR" --json state,baseRefName,headRefName,mergeCommit,files)
           jq -e '.state == "MERGED" and .baseRefName == "main" and .mergeCommit.oid != null and (.files | map(.path) | index("RELEASE_VERSION") != null) and (.files | all(.path == "RELEASE_VERSION" or .path == "build.zig.zon"))' <<<"$pr" >/dev/null
-          sha=$(jq -r .mergeCommit.oid <<<"$pr")
-          git merge-base --is-ancestor "$sha" origin/main
+          marker_sha=$(jq -r .mergeCommit.oid <<<"$pr")
+          target_sha=$(git rev-parse HEAD)
+          # Fail if main moved between dispatch and checkout; the user must
+          # dispatch again for the newly reviewed and validated main.
+          [[ "$target_sha" == "$GITHUB_SHA" && "$target_sha" == "$(git rev-parse origin/main)" ]]
+          git merge-base --is-ancestor "$marker_sha" "$target_sha"
           current=$(python3 scripts/release_version.py verify)
-          git checkout --detach "$sha"
+          git checkout --detach "$marker_sha"
           version=$(python3 scripts/release_version.py verify)
           [[ "$current" == "$version" ]]
           [[ "$(jq -r .headRefName <<<"$pr")" == "release/v$version" ]]
-          # Only a successful main push CI run for this exact merge commit qualifies.
-          run=$(gh run list --workflow ci.yml --branch main --commit "$sha" --event push --limit 50 --json databaseId,headSha,status,conclusion --jq '[.[] | select(.headSha == "'"$sha"'" and .status == "completed" and .conclusion == "success")] | first | .databaseId // empty')
-          [[ -n "$run" ]] || { echo "::error::Exact merged commit has no successful main push CI run"; exit 1; }
+          git checkout --detach "$target_sha"
+          [[ "$(python3 scripts/release_version.py verify)" == "$version" ]]
+          # The marker PR is an ancestor and the version is unchanged, but the
+          # release must contain and test every subsequent main change.
+          run=$(gh run list --workflow ci.yml --branch main --commit "$target_sha" --event push --limit 50 --json databaseId,headSha,status,conclusion --jq '[.[] | select(.headSha == "'"$target_sha"'" and .status == "completed" and .conclusion == "success")] | first | .databaseId // empty')
+          [[ -n "$run" ]] || { echo "::error::Exact release target has no successful main push CI run"; exit 1; }
           gh run view "$run" --json jobs --jq '.jobs' | jq -e '([.[] | select(.name == "test (ubuntu-latest)" and .conclusion == "success")] | length == 1) and ([.[] | select(.name == "test (macos-latest)" and .conclusion == "success")] | length == 1)' >/dev/null
           tag="v$version"
           if git rev-parse --verify "refs/tags/$tag" >/dev/null 2>&1 || gh release view "$tag" >/dev/null 2>&1; then
             echo "::error::Tag or release already exists: $tag"
             exit 1
           fi
-          gh release create "$tag" --target "$sha" --title "$tag" --generate-notes
+          # Also fail closed if main changed while its exact checks were examined.
+          [[ "$(git ls-remote origin refs/heads/main | cut -f1)" == "$target_sha" ]]
+          gh release create "$tag" --target "$target_sha" --title "$tag" --generate-notes
