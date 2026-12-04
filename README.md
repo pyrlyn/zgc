@@ -190,3 +190,23 @@ For embedders of the **plain Zig RC** archive, the optional
 failure rather than invoking the existing fatal OOM callback. Successful
 blocks use the original `rt_free` path. Existing APIs and collector
 selection are unchanged.
+
+
+## Releasing
+
+Use **Actions → Release → Run workflow** on `main`:
+
+1. Choose `prepare` and `initial` for the first `v0.1.0` release, or choose
+   `major`, `minor`, or `patch` for subsequent releases. The workflow creates
+   a version-only branch and PR, updating the Zig package version and
+   `RELEASE_VERSION`. It explicitly dispatches CI for the branch because
+   PRs created by the workflow token do not trigger ordinary PR workflows.
+2. Review and merge the PR through the normal checks, then wait for **CI** on
+   the exact merged commit in `main`.
+3. Run the workflow again with `publish` and the merged version PR number.
+   It checks version agreement, ancestry, PR contents, and both exact Linux and
+   macOS CI jobs before creating an immutable tag target and GitHub Release.
+
+The repository must permit Actions to create pull requests. No release is
+published by the preparation step, and the workflow does not merge PRs.
+The C ABI version is independent of the package/release version.
