@@ -1,5 +1,5 @@
 /* Actual C ABI against Zig plain-RC archive. Never requests system OOM. */
-#include "kxgc.h"
+#include "zgc.h"
 #include <stdint.h>
 #include <stddef.h>
 int main(void) {

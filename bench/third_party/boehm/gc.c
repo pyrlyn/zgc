@@ -5,9 +5,9 @@
 // is visible to bdwgc. A finalizer on each traced object releases its untraced (acyclic) fields when
 // bdwgc reclaims it. bdwgc comes from mise (conda:bdw-gc, see mise.toml); gc/boehm/config.sh finds it.
 #include <gc.h>
-#include "kxgc.h"
+#include "zgc.h"
 
-static KxGcStats gc_st;
+static ZgcStats gc_st;
 
 /* Every bdwgc collection (implicit or explicit) is timed through the collection event callback. */
 static int64_t collection_start_ns;
@@ -23,8 +23,8 @@ __attribute__((constructor(101))) static void boehm_init(void) { GC_INIT(); GC_s
 
 /* Panics on allocation failure, like every other allocator in the runtime. */
 static void *check_alloc(void *p) { if (!p) rt_panic("OutOfMemoryError"); return p; }
-/* vtable pointer: word 1 of every object (kxgc.h). */
-static inline KxVTab *vtab(void *p) { return *(KxVTab **)((char *)p + 8); }
+/* vtable pointer: word 1 of every object (zgc.h). */
+static inline ZgcVTab *vtab(void *p) { return *(ZgcVTab **)((char *)p + 8); }
 
 /* Acyclic objects: uncollectable (freed only by RC via rt_free) but scanned, so references from them
  * keep traced objects alive. */
@@ -90,9 +90,9 @@ void rt_gc_collect(void) {
     GC_invoke_finalizers();
 }
 const char *rt_gc_name(void) { return "boehm"; }
-void rt_gc_stats(KxGcStats *out) { *out = gc_st; out->collections = (int64_t)GC_get_gc_no(); }
+void rt_gc_stats(ZgcStats *out) { *out = gc_st; out->collections = (int64_t)GC_get_gc_no(); }
 
-/* Deferred-RC hooks (kxgc.h): never called for this implementation (its caps do not list "deferred"). */
+/* Deferred-RC hooks (zgc.h): never called for this implementation (its caps do not list "deferred"). */
 void rt_gc_log_inc(void *p) { (void)p; rt_panic("rt_gc_log_inc without deferred RC"); }
 void rt_gc_log_dec(void *p) { (void)p; rt_panic("rt_gc_log_dec without deferred RC"); }
 void rt_gc_write_barrier(void *obj) { (void)obj; }

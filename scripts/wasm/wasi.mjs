@@ -3,7 +3,7 @@
 // (args, env, monotonic/realtime clocks, stdout/stderr, exit, random); file system calls report ENOSYS.
 //
 //   import { runWasi } from "./wasi.mjs";
-//   const code = await runWasi(bytes, { args: ["gc-cycles", "100000"], env: { KX_GC_BUDGET_US: "500" } });
+//   const code = await runWasi(bytes, { args: ["gc-cycles", "100000"], env: { ZGC_BUDGET_US: "500" } });
 
 const ESUCCESS = 0, EBADF = 8, EFAULT = 21, ENOSYS = 52, ESPIPE = 70;
 

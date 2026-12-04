@@ -4,7 +4,7 @@
 # Writes artifacts/macos-local/c/ — never overwrites the frozen Linux VM baseline.
 set -eu
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-HOST="$ROOT/artifacts/c-baseline/host/kx_runtime_host.c"
+HOST="$ROOT/common/standalone_host.c"
 OUT="$ROOT/artifacts/macos-local/c/out"
 LOG="$ROOT/artifacts/macos-local/c/logs"
 mkdir -p "$OUT" "$LOG"
@@ -30,7 +30,7 @@ GCS="${GCS:-perceus incremental epoch rc}"
   echo "host_runtime=$HOST"
   echo "clock=clock_gettime_nsec_np(CLOCK_UPTIME_RAW)"
   echo "c_sources_frozen_sha=21f34a960f8b56d1dcdf1ab55b8e5e14e4e8ff31"
-  echo "note=Kotlin micro.sh/compare.sh not run (no zkotlinc)"
+  echo "note=consumer-specific benchmarks not run"
 } | tee "$LOG/environment.txt"
 
 compile() {
@@ -48,8 +48,8 @@ compile_unit() {
   local g="$1" o="$2" def="" extra=""
   local caps
   caps=$(cat "$ROOT/$g/caps")
-  case " $caps " in *" cycles "*) def="$def -DKX_CAP_CYCLES";; esac
-  case " $caps " in *" precise "*) def="$def -DKX_CAP_PRECISE";; esac
+  case " $caps " in *" cycles "*) def="$def -DZGC_CAP_CYCLES";; esac
+  case " $caps " in *" precise "*) def="$def -DZGC_CAP_PRECISE";; esac
   if [ -f "$ROOT/$g/config.sh" ]; then extra=$(bash "$ROOT/$g/config.sh"); fi
   # shellcheck disable=SC2086
   $CC $o -g -I"$ROOT" $def $extra \
@@ -95,7 +95,7 @@ echo "=== C unit tests ==="
       fi
     done
   done
-  echo "SKIP gc-unit epoch (deferred RC; same as archive/run.sh)"
+  echo "SKIP gc-unit epoch (deferred RC; immediate-RC protocol not applicable)"
   for g in perceus incremental; do
     for o in -O1 -O3; do
       if "$OUT/trav-$g$o" >"$LOG/trav-$g$o.log" 2>&1; then
@@ -105,7 +105,7 @@ echo "=== C unit tests ==="
       fi
     done
   done
-  if KX_GC_BUDGET_US=0 "$OUT/one_pass" >"$LOG/one_pass.log" 2>&1; then
+  if ZGC_BUDGET_US=0 "$OUT/one_pass" >"$LOG/one_pass.log" 2>&1; then
     echo "PASS gc-incremental one_pass"
   else
     echo "FAIL gc-incremental one_pass"; cat "$LOG/one_pass.log"; fail=1
@@ -150,7 +150,7 @@ echo "=== peak RSS via /usr/bin/time -l (Darwin maxrss is bytes) ==="
 
 {
   git -C "$ROOT" rev-parse HEAD
-  shasum -a 256 "$ROOT/kxgc.h" "$ROOT/common/"*.inc "$ROOT/"*/gc.c "$ROOT/bench/ops/ops.c"
+  shasum -a 256 "$ROOT/zgc.h" "$ROOT/common/"*.inc "$ROOT/"*/gc.c "$ROOT/bench/ops/ops.c"
 } | tee "$LOG/source-hashes.txt"
 
 echo "macOS C baseline complete. Logs in $LOG"

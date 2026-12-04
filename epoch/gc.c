@@ -1,6 +1,6 @@
-// Epoch-based GC (zkotlinc --gc=epoch): deferred RC + concurrent cycle collection on a background thread
+// Epoch-based GC: deferred RC + concurrent cycle collection on a background thread
 // (Bacon, Attanasio, Lee, Rajan, Smith: "Java without the Coffee Breaks" / Bacon & Rajan, "Concurrent Cycle
-// Collection in Reference Counted Systems", 2001), adapted to ZKotlin.
+// Collection in Reference Counted Systems", 2001), adapted to the ZGC object contract.
 //
 // Mutator (the program thread):
 //   * Acyclic objects: unchanged inline RC (Perceus), freed immediately.
@@ -11,9 +11,9 @@
 //     the object holding it as a possible root (rt_gc_root_hint, applied with the decrements).
 //   * Epoch boundary (log full: log_cap entries, adaptive LOG_MIN..LOG_CAP): the log is handed to the collector (one mutex
 //     round-trip) and the mutator frees objects the collector found dead, under a time budget
-//     (KX_GC_FREE_BUDGET_US, default half of KX_GC_TARGET_PAUSE_US) only beyond a backlog of KX_GC_BOUNDARY_KEEP
+//     (ZGC_FREE_BUDGET_US, default half of ZGC_TARGET_PAUSE_US) only beyond a backlog of ZGC_BOUNDARY_KEEP
 //     objects; the rest is freed by traced allocations (paced by the backlog). The boundary is the only pause; it blocks only if the
-//     collector falls more than KX_GC_MAX_QUEUED (adaptive 2-16 by default) logs behind (back-pressure).
+//     collector falls more than ZGC_MAX_QUEUED (adaptive 2-16 by default) logs behind (back-pressure).
 // Collector (background thread), per log, in order:
 //   1. apply all increments, then all decrements (the mutator is single-threaded, so no count drops to
 //      zero early); every touched object is marked dirty. Count zero -> dead: decrement its traced children
@@ -32,15 +32,15 @@
 // Generations: objects found externally referenced by a scan become stable (old) until decremented; minor
 // detections do not trace them, major detections (amortized against the stable population, with a
 // geometric backoff while majors find no garbage) do.
-// Trial deletion's MarkGray/Scan (minor and one-pass major detections) run in parallel on KX_GC_THREADS
+// Trial deletion's MarkGray/Scan (minor and one-pass major detections) run in parallel on ZGC_THREADS
 // threads whenever a runtime cost model predicts it is faster: expected visits (roots x visits per root) x
 // measured serial ns per visit against expected visits x measured parallel ns per visit plus the measured
 // cost of waking the helpers. No tuning thresholds. (The incremental major traces on one thread.)
-// Bounded slices: a minor detection takes at most KX_GC_SLICE_ROOTS roots, validation at most
+// Bounded slices: a minor detection takes at most ZGC_SLICE_ROOTS roots, validation at most
 // VALIDATE_BUDGET members per log; the leftovers carry over to the next log. Opt-in experiments:
-// KX_GC_CARRY_QUEUE=n skips detection while n logs are queued, KX_GC_MAJOR_SLACK=k lets the queue grow
+// ZGC_CARRY_QUEUE=n skips detection while n logs are queued, ZGC_MAJOR_SLACK=k lets the queue grow
 // k-fold during a major (both measured worse, see bench/results/gc/exp/combined).
-// Program exit drains the queue only for --leak-check / --alloc malloc builds or KX_GC_EXIT_DRAIN=1.
+// Program exit drains the queue only for --leak-check / --alloc malloc builds or ZGC_EXIT_DRAIN=1.
 // See compiler/gc/docs/architecture.md, section 7.
 #include <pthread.h>
 #include <stdatomic.h>
@@ -50,7 +50,7 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <unistd.h>
-#include "kxgc.h"
+#include "zgc.h"
 
 #if defined(__has_feature)
 #if __has_feature(address_sanitizer)
@@ -67,7 +67,7 @@
 #include "../common/object.inc"
 
 // ---- statistics / leak check ----
-static KxGcStats gc_st;
+static ZgcStats gc_st;
 static int64_t ep_epochs, ep_detections;
 #ifdef RT_LEAKCHECK
 static int64_t rg_alloc[2], rg_free[2], cc_visits;
@@ -162,7 +162,7 @@ static void *page_alloc(size_t bytes) {
     for (size_t o = 0; o < bytes; o += PAGE) reg_add((uintptr_t)p + o);
     return p;
 }
-// ---- per-slab bookkeeping: empty small-object slabs go back to the OS (KX_GC_SLAB_RELEASE, default 1) ----
+// ---- per-slab bookkeeping: empty small-object slabs go back to the OS (ZGC_SLAB_RELEASE, default 1) ----
 /* Every small-object slab (one 64 KiB page) holds cells of one size class and has a side descriptor
  * (never inside the slab, so a released slab has no resident page left): its own free list, bump pointer
  * and live-cell count. A class allocates from its current slab, then from its partial slabs (some cells
@@ -171,7 +171,7 @@ static void *page_alloc(size_t bytes) {
  * boundary moves it to the pool, keeping SLAB_RESIDENT_KEEP of them resident and madvising the rest
  * (adjacent slabs coalesced into one call). A released slab faults in zero pages when it is reused.
  * Only the mutator allocates and frees traced memory, so none of this needs a lock.
- * KX_GC_SLAB_RELEASE=0: the previous allocator (global per-class free lists, one shared bump slab). */
+ * ZGC_SLAB_RELEASE=0: the previous allocator (global per-class free lists, one shared bump slab). */
 typedef struct Slab { struct Slab *next, *prev; void *free; char *base, *bump; uint32_t live; uint16_t cls; uint8_t in_partial, resident; } Slab;
 #define SLAB_DIR_LEAF_BITS 16   /* pages per slab directory leaf: 2^16 pointers, allocated on first use */
 #define SLAB_DIR_LEAF_MASK ((1u << SLAB_DIR_LEAF_BITS) - 1)
@@ -184,7 +184,7 @@ static Slab **slab_dir[SLAB_DIR_TOP];
 static Slab *slab_cur[CLASSES + 1], *slab_partial[CLASSES + 1], *slab_partial_tail[CLASSES + 1], *slab_pool;
 static PtrStack slab_pending;
 static int slab_release = -1;
-#define SLAB_RESIDENT_KEEP 16   /* empty slabs kept resident in the pool (no madvise / refault churn); KX_GC_SLAB_KEEP */
+#define SLAB_RESIDENT_KEEP 16   /* empty slabs kept resident in the pool (no madvise / refault churn); ZGC_SLAB_KEEP */
 static int64_t slab_keep = -1;
 static int64_t slab_pool_resident, dbg_slab_released, dbg_slab_reused, dbg_slab_madv_calls;
 static inline Slab *slab_of(void *p) {
@@ -267,14 +267,14 @@ static void hot_drain(void) {
 }
 static int slab_cmp(const void *a, const void *b) { uintptr_t x = (uintptr_t)(*(Slab *const *)a)->base, y = (uintptr_t)(*(Slab *const *)b)->base; return x < y ? -1 : x > y; }
 #ifdef MADV_FREE_REUSABLE
-#define KX_MADV MADV_FREE_REUSABLE   /* macOS: leaves the resident set (and the footprint) at once */
+#define ZGC_MADV MADV_FREE_REUSABLE   /* macOS: leaves the resident set (and the footprint) at once */
 #else
-#define KX_MADV MADV_DONTNEED
+#define ZGC_MADV MADV_DONTNEED
 #endif
 /* Epoch boundary: empty slabs into the pool; beyond SLAB_RESIDENT_KEEP resident ones, back to the OS. */
 static void slab_flush(void) {
     if (!slab_pending.len) return;
-    if (slab_keep < 0) { const char *e = getenv("KX_GC_SLAB_KEEP"); slab_keep = e && *e ? atoll(e) : SLAB_RESIDENT_KEEP; if (slab_keep < 0) slab_keep = 0; }
+    if (slab_keep < 0) { const char *e = getenv("ZGC_SLAB_KEEP"); slab_keep = e && *e ? atoll(e) : SLAB_RESIDENT_KEEP; if (slab_keep < 0) slab_keep = 0; }
     size_t n = 0;
     for (size_t i = 0; i < slab_pending.len; i++) {
         Slab *s = slab_pending.items[i];
@@ -289,7 +289,7 @@ static void slab_flush(void) {
         while (j < n && ((Slab *)slab_pending.items[j])->base == ((Slab *)slab_pending.items[j - 1])->base + PAGE) j++;
         char *from = ((Slab *)slab_pending.items[i])->base;
         UNPOISON(from, (j - i) * PAGE);
-        if (madvise(from, (j - i) * (size_t)PAGE, KX_MADV) == 0) dbg_slab_released += (int64_t)(j - i);
+        if (madvise(from, (j - i) * (size_t)PAGE, ZGC_MADV) == 0) dbg_slab_released += (int64_t)(j - i);
         dbg_slab_madv_calls++;
         i = j;
     }
@@ -302,7 +302,7 @@ static void stack_move(PtrStack *to, PtrStack *from) { for (size_t i = 0; i < fr
 static int64_t dbg_bp_ns, dbg_bp_max, dbg_exit_ns, dbg_bmax;
 static PtrStack ret_local; static size_t ret_pos;       /* mutator: dead objects returned by the collector */
 static int64_t dbg_paced, dbg_bfreed;                   /* objects freed by allocation pacing / at boundaries */
-/* KX_GC_BOUNDARY_KEEP: returned objects a boundary leaves to allocation-paced freeing (it frees only the
+/* ZGC_BOUNDARY_KEEP: returned objects a boundary leaves to allocation-paced freeing (it frees only the
  * excess, within the free budget). 0 = free everything at the boundary (the previous behavior). */
 static int64_t boundary_keep = -1;
 #define BOUNDARY_KEEP_DEFAULT 0   /* was 16384: a standing backlog of 16K dead objects freed by allocations cost
@@ -334,7 +334,7 @@ void *rt_alloc_trace(int64_t size) {
         for (Big **b = &big_free; *b; b = &(*b)->next) if ((*b)->size == bytes) { p = *b; *b = (*b)->next; UNPOISON(p, bytes); return p; }
         return page_alloc(bytes);
     }
-    if (__builtin_expect(slab_release < 0, 0)) { const char *e = getenv("KX_GC_SLAB_RELEASE"); slab_release = !(e && *e == '0'); }
+    if (__builtin_expect(slab_release < 0, 0)) { const char *e = getenv("ZGC_SLAB_RELEASE"); slab_release = !(e && *e == '0'); }
     if (slab_release) {
         if ((p = hot[cls])) { UNPOISON(p, cls << 3); hot[cls] = *(void **)p; hot_bytes[cls] -= cls << 3; return p; }
         return slab_alloc(cls);
@@ -347,14 +347,14 @@ void *rt_alloc_trace(int64_t size) {
 }
 /* madvise for freed big blocks: everything after the first OS page (which holds the Big free-list link) is
  * handed back with MADV_FREE, so peak RSS drops while the block waits for reuse; a reused block's contents
- * are undefined anyway. KX_GC_MADVISE=0 disables it. Empty small-object slabs: see slab_flush. */
+ * are undefined anyway. ZGC_MADVISE=0 disables it. Empty small-object slabs: see slab_flush. */
 static int64_t dbg_madvised;
 static void big_release(void *p, size_t bytes) {
     static long os_page; static int enabled = -1;
-    if (enabled < 0) { const char *e = getenv("KX_GC_MADVISE"); enabled = !(e && *e == '0'); os_page = sysconf(_SC_PAGESIZE); }
+    if (enabled < 0) { const char *e = getenv("ZGC_MADVISE"); enabled = !(e && *e == '0'); os_page = sysconf(_SC_PAGESIZE); }
     if (!enabled || os_page <= 0 || bytes < 2 * (size_t)os_page) return;
     char *from = (char *)p + os_page; size_t len = bytes - (size_t)os_page;
-    if (madvise(from, len, KX_MADV) == 0) dbg_madvised += (int64_t)len;
+    if (madvise(from, len, ZGC_MADV) == 0) dbg_madvised += (int64_t)len;
 }
 /* An empty collector stack above STACK_RELEASE_MIN bytes gives its pages back (capacity is kept, the pages
  * fault in again on the next use); the huge_live_churn major left 380 MiB of such stacks resident. */
@@ -366,7 +366,7 @@ static void stack_release(PtrStack *st) {
     if (st->len || st->cap * sizeof(void *) < STACK_RELEASE_MIN || os_page <= 0) return;
     uintptr_t a = ((uintptr_t)st->items + (uintptr_t)os_page - 1) & ~(uintptr_t)(os_page - 1);
     uintptr_t e = ((uintptr_t)(st->items + st->cap)) & ~(uintptr_t)(os_page - 1);
-    if (e > a && madvise((void *)a, e - a, KX_MADV) == 0) dbg_stack_released += (int64_t)(e - a);
+    if (e > a && madvise((void *)a, e - a, ZGC_MADV) == 0) dbg_stack_released += (int64_t)(e - a);
 }
 void rt_free_trace(void *p, int64_t size) {
     atomic_store_explicit(&t_frees, atomic_load_explicit(&t_frees, memory_order_relaxed) + 1, memory_order_relaxed);
@@ -391,7 +391,7 @@ void rt_cc_dead(void *p) { (void)p; rt_panic("epoch GC: rt_cc_dead"); }
 
 // ---- epoch logs, hand-off ----
 #define LOG_CAP 32768
-#define MAX_QUEUED_DEFAULT 16   /* logs (256 KiB each) the collector may fall behind; KX_GC_MAX_QUEUED */
+#define MAX_QUEUED_DEFAULT 16   /* logs (256 KiB each) the collector may fall behind; ZGC_MAX_QUEUED */
 static size_t max_queued;
 /* Effective log capacity (entries before a hand-off). Everything the collector has not yet confirmed dead
  * waits for a few logs (the one being filled, the queue, the one being applied, the one a candidate set's
@@ -399,24 +399,24 @@ static size_t max_queued;
  * that was ~350K unfreed cyclic objects (23 MiB peak RSS on cyclic_garbage vs a 3.4 MiB target). The log
  * capacity therefore follows the detection threshold: LOG_MIN while detections keep finding garbage (the
  * threshold stays at its minimum), growing with it (LOG_PER_ROOT entries per threshold root, up to LOG_CAP)
- * when detections mostly retrace live data and the per-log overhead would dominate. KX_GC_LOG_CAP fixes it. */
+ * when detections mostly retrace live data and the per-log overhead would dominate. ZGC_LOG_CAP fixes it. */
 #define LOG_MIN 2048
 #define LOG_PER_ROOT 4
 static _Atomic size_t log_cap = 512;   /* LOG_FLOOR_DEFAULT; written by the collector, read (relaxed) by the mutator */
 static int log_cap_fixed;
 static _Atomic size_t log_boost = 1;   /* hand-off back-pressure multiplier on the log size, see handoff() */
-/* Minor detection threshold (buffered roots), adaptive between c_min_threshold (KX_GC_MIN_THRESHOLD)
+/* Minor detection threshold (buffered roots), adaptive between c_min_threshold (ZGC_MIN_THRESHOLD)
  * and C_MAX_THRESHOLD; was a fixed 10000 minimum, i.e. at least ~1 large log of cyclic garbage per detection. */
 static size_t c_threshold = LOG_MIN / LOG_PER_ROOT, c_min_threshold = LOG_MIN / LOG_PER_ROOT;
 /* While detections run at the minimum threshold (pure garbage, every detection pays off) and the hand-off sees
  * no back-pressure, logs are cut at log_floor entries: less garbage waits in flight (cyclic_garbage peak RSS
  * 5.2 -> 3.7 MiB under load). As soon as the threshold grows or back-pressure boosts the log size, the
- * normal LOG_MIN.. sizing applies, so live-heap workloads keep long logs. KX_GC_LOG_FLOOR overrides it. */
+ * normal LOG_MIN.. sizing applies, so live-heap workloads keep long logs. ZGC_LOG_FLOOR overrides it. */
 #define LOG_FLOOR_DEFAULT 512
 static size_t log_floor = LOG_FLOOR_DEFAULT;
-static int c_pure = 0;   /* the last minor detection traced (almost) only garbage: work <= KX_GC_PURE_RATIO (default 1) x found; keeps live-heap churn (LRU) on normal logs */
+static int c_pure = 0;   /* the last minor detection traced (almost) only garbage: work <= ZGC_PURE_RATIO (default 1) x found; keeps live-heap churn (LRU) on normal logs */
 static int64_t pure_ratio = 1;
-/* KX_GC_PURE_NOBOOST (default 1): no back-pressure log boost while detections find only garbage. Longer logs
+/* ZGC_PURE_NOBOOST (default 1): no back-pressure log boost while detections find only garbage. Longer logs
  * only hold more garbage in flight there (cyclic_garbage peaked with 16x logs, 32K entries each, under load). */
 static int pure_noboost = 1;
 #define PURE_STABLE_MAX 65536   /* and the old generation is small (no live heap to keep pace with, unlike LRU churn) */
@@ -438,7 +438,7 @@ static void log_cap_follow(void) {
 #define Q_ADAPT_WINDOW 64
 static int q_fixed, q_win, q_win_bad, q_cool, pool_len;   /* guarded by mu */
 static int64_t q_target_ns; static size_t dbg_q_max;
-static int major_slack = -1;          /* KX_GC_MAJOR_SLACK: queue limit multiplier while a major runs (default 1: off; measured: the mutator fills any slack within a major) */
+static int major_slack = -1;          /* ZGC_MAJOR_SLACK: queue limit multiplier while a major runs (default 1: off; measured: the mutator fills any slack within a major) */
 static _Atomic int c_in_major;         /* collector is in a major detection */
 enum { OP_INC = 0, OP_DEC = 1, OP_MOD = 2, OP_ROOT = 3 };   /* OP_ROOT: rt_gc_root_hint */
 /* frees: runtime memory the mutator released while the collector could still read it (rt_gc_free_later) */
@@ -453,31 +453,31 @@ static uint64_t m_applied;                         /* mutator: `applied` as of i
 static PtrStack ret_shared;                             /* dead objects for the mutator, guarded by mu */
 static int full_req, coll_quiet, shutting;         /* guarded by mu */
 static uint64_t full_done;
-/* KX_GC_LOCK_CHECK (test builds, src/unit/mt_test.zig): error-checking mutexes, and every lock, unlock and
+/* ZGC_LOCK_CHECK (test builds, src/unit/mt_test.zig): error-checking mutexes, and every lock, unlock and
  * wait on them aborts on failure, so a lock that is missing (unlock or wait by a thread that does not hold it)
  * fails the test in plain builds too, not only under TSan. */
-#ifdef KX_GC_LOCK_CHECK
+#ifdef ZGC_LOCK_CHECK
 #ifdef __APPLE__
-#define KX_MU_INIT PTHREAD_ERRORCHECK_MUTEX_INITIALIZER
+#define ZGC_MU_INIT PTHREAD_ERRORCHECK_MUTEX_INITIALIZER
 #else
-#define KX_MU_INIT PTHREAD_ERRORCHECK_MUTEX_INITIALIZER_NP
+#define ZGC_MU_INIT PTHREAD_ERRORCHECK_MUTEX_INITIALIZER_NP
 #endif
-static int kx_lock_ok(int r, const char *what) {
-    if (r) { fprintf(stderr, "epoch: KX_GC_LOCK_CHECK: %s failed (%d)\n", what, r); abort(); }
+static int zgc_lock_ok(int r, const char *what) {
+    if (r) { fprintf(stderr, "epoch: ZGC_LOCK_CHECK: %s failed (%d)\n", what, r); abort(); }
     return 0;
 }
-#define pthread_mutex_lock(m) kx_lock_ok(pthread_mutex_lock(m), "pthread_mutex_lock")
-#define pthread_mutex_unlock(m) kx_lock_ok(pthread_mutex_unlock(m), "pthread_mutex_unlock")
-#define pthread_cond_wait(c, m) kx_lock_ok(pthread_cond_wait(c, m), "pthread_cond_wait")
+#define pthread_mutex_lock(m) zgc_lock_ok(pthread_mutex_lock(m), "pthread_mutex_lock")
+#define pthread_mutex_unlock(m) zgc_lock_ok(pthread_mutex_unlock(m), "pthread_mutex_unlock")
+#define pthread_cond_wait(c, m) zgc_lock_ok(pthread_cond_wait(c, m), "pthread_cond_wait")
 #else
-#define KX_MU_INIT PTHREAD_MUTEX_INITIALIZER
+#define ZGC_MU_INIT PTHREAD_MUTEX_INITIALIZER
 #endif
-static pthread_mutex_t mu = KX_MU_INIT;
+static pthread_mutex_t mu = ZGC_MU_INIT;
 static pthread_cond_t cv_work = PTHREAD_COND_INITIALIZER, cv_done = PTHREAD_COND_INITIALIZER;
 static pthread_t coll_thread;
 static int coll_started;
 static int in_boundary;
-/* KX_GC_FREE_BUDGET_US: freeing budget per boundary, default half the target pause (measured: 200 us let
+/* ZGC_FREE_BUDGET_US: freeing budget per boundary, default half the target pause (measured: 200 us let
  * returned garbage pile up, 3x peak RSS on cyclic_garbage; freeing only beyond a backlog of LOG_CAP
  * objects kept 1.4x of it). The boundary still ends by the target pause. */
 static int64_t free_budget_ns = -1;
@@ -505,18 +505,18 @@ static void handoff(void) {
         pthread_cond_signal(&cv_work);
     }
     if (!max_queued) {
-        const char *e = getenv("KX_GC_MAX_QUEUED");
+        const char *e = getenv("ZGC_MAX_QUEUED");
         if (e && atoi(e) > 0) { max_queued = (size_t)atoi(e); q_fixed = 1; } else max_queued = Q_ADAPT_START;
-        e = getenv("KX_GC_TARGET_PAUSE_US"); q_target_ns = (e && *e ? atoll(e) : 3000) * 1000;   /* KX_GC_TARGET_PAUSE_US, default 3 ms */
+        e = getenv("ZGC_TARGET_PAUSE_US"); q_target_ns = (e && *e ? atoll(e) : 3000) * 1000;   /* ZGC_TARGET_PAUSE_US, default 3 ms */
     }
-    if (major_slack < 0) { const char *e = getenv("KX_GC_MAJOR_SLACK"); major_slack = e && *e ? atoi(e) : 1; if (major_slack < 1) major_slack = 1; }
+    if (major_slack < 0) { const char *e = getenv("ZGC_MAJOR_SLACK"); major_slack = e && *e ? atoi(e) : 1; if (major_slack < 1) major_slack = 1; }
     /* a major detection is one long collector step: let the queue grow (bounded) instead of stopping the
      * mutator; the backlog is carried over, and the raised limit stays until it is back under max_queued,
      * so the mutator never waits for the whole backlog at once */
 #define Q_LIMIT() (atomic_load_explicit(&c_in_major, memory_order_relaxed) ? max_queued * (size_t)major_slack : max_queued)
     int64_t d = 0;
     if (q_len > Q_LIMIT()) { int64_t w0 = rt_nanos(); while (q_len > Q_LIMIT()) pthread_cond_wait(&cv_done, &mu); d = rt_nanos() - w0; dbg_bp_ns += d; if (d > dbg_bp_max) dbg_bp_max = d; }
-    /* Adaptive queue depth (unless KX_GC_MAX_QUEUED is set): a back-pressure wait longer than the pause
+    /* Adaptive queue depth (unless ZGC_MAX_QUEUED is set): a back-pressure wait longer than the pause
      * target doubles the limit (up to Q_ADAPT_MAX, at most once per Q_ADAPT_COOL hand-offs); a window of
      * Q_ADAPT_WINDOW hand-offs with no wait over a quarter of the target and the queue never past half the
      * limit halves it (down to Q_ADAPT_MIN).
@@ -596,8 +596,8 @@ __attribute__((noinline)) static void boundary(void) {
     int64_t t0 = rt_nanos();
     ep_epochs++;
     handoff();
-    if (free_budget_ns < 0) { const char *e = getenv("KX_GC_FREE_BUDGET_US"); free_budget_ns = e && *e ? atoll(e) * 1000 : (q_target_ns / 2 > FREE_BUDGET_MIN_NS ? q_target_ns / 2 : FREE_BUDGET_MIN_NS); }
-    if (boundary_keep < 0) { const char *e = getenv("KX_GC_BOUNDARY_KEEP"); boundary_keep = e && *e ? atoll(e) : BOUNDARY_KEEP_DEFAULT; if (boundary_keep < 0) boundary_keep = 0; }
+    if (free_budget_ns < 0) { const char *e = getenv("ZGC_FREE_BUDGET_US"); free_budget_ns = e && *e ? atoll(e) * 1000 : (q_target_ns / 2 > FREE_BUDGET_MIN_NS ? q_target_ns / 2 : FREE_BUDGET_MIN_NS); }
+    if (boundary_keep < 0) { const char *e = getenv("ZGC_BOUNDARY_KEEP"); boundary_keep = e && *e ? atoll(e) : BOUNDARY_KEEP_DEFAULT; if (boundary_keep < 0) boundary_keep = 0; }
     process_returns(free_budget_ns, t0, (size_t)boundary_keep);
     hot_drain();
     slab_flush();
@@ -608,19 +608,19 @@ __attribute__((noinline)) static void boundary(void) {
 /* First log entry: read the tunables, take the first log. Out of line, so the append below needs no stack
  * frame: log_op and the three entry points are inlined into generated code by LTO (always_inline). As calls
  * (prologue + epilogue per entry, ~35 per lru get) they cost lru 337 -> 260 ms, see bench/gc/ops/README.md. */
-static int64_t defer_flush = 8, defer_flush_base = 8;   /* KX_GC_DEFER_FLUSH: flush once the batch is 1/N of the old generation (adaptive, see flush_live_def) */
+static int64_t defer_flush = 8, defer_flush_base = 8;   /* ZGC_DEFER_FLUSH: flush once the batch is 1/N of the old generation (adaptive, see flush_live_def) */
 static int c_after_flush;
 #define DEFER_FLUSH_MAX 65536   /* batch cap: a 1/8 batch of a 7M old generation (wide_graph_churn) grew the root and deferred stacks by ~100 MiB */
-static int defer_live = 1;   /* KX_GC_DEFER_LIVE, see dec_apply */
+static int defer_live = 1;   /* ZGC_DEFER_LIVE, see dec_apply */
 static __attribute__((noinline)) void log_first(void) {
     /* first log: before the collector thread exists, so no race on the tunables */
-    const char *e = getenv("KX_GC_LOG_FLOOR"); if (e && atoll(e) > 0) log_floor = (size_t)atoll(e);
-    e = getenv("KX_GC_PURE_NOBOOST"); if (e && *e) pure_noboost = atoi(e) != 0;
-    e = getenv("KX_GC_DEFER_LIVE"); defer_live = !(e && *e == '0');
-    e = getenv("KX_GC_DEFER_FLUSH"); if (e && atoll(e) > 0) defer_flush = defer_flush_base = atoll(e);
-    e = getenv("KX_GC_PURE_RATIO"); if (e && atoll(e) > 0) pure_ratio = atoll(e);
-    e = getenv("KX_GC_MIN_THRESHOLD"); if (e && atoll(e) > 0) c_threshold = c_min_threshold = (size_t)atoll(e);
-    e = getenv("KX_GC_LOG_CAP");
+    const char *e = getenv("ZGC_LOG_FLOOR"); if (e && atoll(e) > 0) log_floor = (size_t)atoll(e);
+    e = getenv("ZGC_PURE_NOBOOST"); if (e && *e) pure_noboost = atoi(e) != 0;
+    e = getenv("ZGC_DEFER_LIVE"); defer_live = !(e && *e == '0');
+    e = getenv("ZGC_DEFER_FLUSH"); if (e && atoll(e) > 0) defer_flush = defer_flush_base = atoll(e);
+    e = getenv("ZGC_PURE_RATIO"); if (e && atoll(e) > 0) pure_ratio = atoll(e);
+    e = getenv("ZGC_MIN_THRESHOLD"); if (e && atoll(e) > 0) c_threshold = c_min_threshold = (size_t)atoll(e);
+    e = getenv("ZGC_LOG_CAP");
     if (e && atoll(e) > 0) { size_t c = (size_t)atoll(e); log_cap = c > LOG_CAP ? LOG_CAP : c; log_cap_fixed = 1; } else log_cap_follow();
     pthread_mutex_lock(&mu); cur = log_new(); pthread_mutex_unlock(&mu);
 }
@@ -744,9 +744,9 @@ static void release_children(void *p) {
 }
 static void possible_root(void *p) {
     set_color(p, PURPLE);
-    if (!has(p, KX_BUF_BIT)) { set_bit(p, KX_BUF_BIT); stack_push(&c_roots, p); }
+    if (!has(p, ZGC_BUF_BIT)) { set_bit(p, ZGC_BUF_BIT); stack_push(&c_roots, p); }
 }
-/* KX_GC_DEFER_LIVE (default 1): a decrement that leaves an old-generation (stable) object alive keeps it in
+/* ZGC_DEFER_LIVE (default 1): a decrement that leaves an old-generation (stable) object alive keeps it in
  * the old generation and defers it to the next major detection instead of making it a minor root. Such an
  * object was proven externally referenced by a detection; on live-data churn (lru: every pointer swap in the
  * list decrements live neighbours) re-tracing it in minors finds nothing and costs most of the collector time.
@@ -758,7 +758,7 @@ static void sweep_list(PtrStack *st) {
     size_t k = 0;
     for (size_t i = 0; i < st->len; i++) {
         void *s = st->items[i];
-        if (has(s, ZOMBIE_BIT)) { clr_bit(s, ZOMBIE_BIT); clr_bit(s, KX_BUF_BIT); ret_push(s); dbg_swept++; }
+        if (has(s, ZOMBIE_BIT)) { clr_bit(s, ZOMBIE_BIT); clr_bit(s, ZGC_BUF_BIT); ret_push(s); dbg_swept++; }
         else st->items[k++] = s;
     }
     st->len = k;
@@ -772,7 +772,7 @@ static void flush_live_def(void) {
     dbg_flushes++; c_after_flush = 1;
     for (size_t i = 0; i < c_live_def.len; i++) {
         void *s = c_live_def.items[i];
-        if (has(s, ZOMBIE_BIT)) { clr_bit(s, ZOMBIE_BIT); clr_bit(s, KX_BUF_BIT); ret_push(s); continue; }
+        if (has(s, ZOMBIE_BIT)) { clr_bit(s, ZOMBIE_BIT); clr_bit(s, ZGC_BUF_BIT); ret_push(s); continue; }
         if (has(s, STABLE_BIT)) { clr_bit(s, STABLE_BIT); c_stable_n--; }
         stack_push(&c_roots, s);
     }
@@ -780,16 +780,16 @@ static void flush_live_def(void) {
 }
 static void dec_apply(void *p) {
     uint64_t h = *header(p);
-    if ((h & KX_CNT_MASK) == 0) rt_panic("epoch GC: reference count underflow");
-    if ((h & STABLE_BIT) && (h & KX_CNT_MASK) > 1 && defer_live) {
+    if ((h & ZGC_CNT_MASK) == 0) rt_panic("epoch GC: reference count underflow");
+    if ((h & STABLE_BIT) && (h & ZGC_CNT_MASK) > 1 && defer_live) {
         *header(p) = (h - 1) | DIRTY_BIT;
-        if (!(h & (KX_BUF_BIT | CAND_BIT))) { set_color(p, PURPLE); set_bit(p, KX_BUF_BIT); stack_push(&c_live_def, p); dbg_deferred_live++; }
+        if (!(h & (ZGC_BUF_BIT | CAND_BIT))) { set_color(p, PURPLE); set_bit(p, ZGC_BUF_BIT); stack_push(&c_live_def, p); dbg_deferred_live++; }
         return;
     }
     *header(p) = h - 1; touch(p);
     if (ref_count(p) == 0) {
         if (has(p, CAND_BIT)) set_bit(p, DEAD_BIT);          /* the candidate set's validation frees it */
-        else if (has(p, KX_BUF_BIT)) release_zombie(p);
+        else if (has(p, ZGC_BUF_BIT)) release_zombie(p);
         else release_dead(p);
     }
     else possible_root(p);
@@ -798,10 +798,10 @@ static void dec_apply(void *p) {
  * memory is held until this log is applied, see m_held) needs nothing. */
 static void hint_apply(void *p) {
     uint64_t h = *header(p);
-    if ((h & KX_CNT_MASK) == 0) return;
+    if ((h & ZGC_CNT_MASK) == 0) return;
     if ((h & STABLE_BIT) && defer_live) {
         *header(p) = h | DIRTY_BIT;
-        if (!(h & (KX_BUF_BIT | CAND_BIT))) { set_color(p, PURPLE); set_bit(p, KX_BUF_BIT); stack_push(&c_live_def, p); dbg_deferred_live++; }
+        if (!(h & (ZGC_BUF_BIT | CAND_BIT))) { set_color(p, PURPLE); set_bit(p, ZGC_BUF_BIT); stack_push(&c_live_def, p); dbg_deferred_live++; }
         return;
     }
     touch(p);
@@ -824,7 +824,7 @@ static void apply_log(Log *l) {
     }
 }
 
-// Concurrent trial deletion, run in parallel by the collector thread and KX_GC_THREADS - 1 helpers.
+// Concurrent trial deletion, run in parallel by the collector thread and ZGC_THREADS - 1 helpers.
 // MarkGray counts, per object, the references from traversed objects in the CRC field (header bits
 // 40-63, zero outside a detection); Scan compares it with the real count: count - CRC > 0 means a
 // reference from outside the traversed subgraph. Both phases change headers only with atomic
@@ -854,7 +854,7 @@ static int n_threads = 1;
 typedef struct { PtrStack work, black, marked; size_t scan_cur; int64_t traversed; } Worker;   /* marked: see settle; scan_cur: see phase_loop */
 static Worker workers[MAX_THREADS];
 static __thread Worker *tw;
-static pthread_mutex_t pmu = KX_MU_INIT;
+static pthread_mutex_t pmu = ZGC_MU_INIT;
 static pthread_cond_t p_go = PTHREAD_COND_INITIALIZER, p_wait = PTHREAD_COND_INITIALIZER;
 static uint64_t p_gen;                         /* guarded by pmu: phase generation */
 static int p_phase, p_active, p_idle, p_finished, p_done, p_stop;
@@ -865,7 +865,7 @@ static inline uint64_t hload(void *p) { return __atomic_load_n(header(p), __ATOM
 static inline int hcas(void *p, uint64_t *old, uint64_t nw) {
     return __atomic_compare_exchange_n(header(p), old, nw, 1, __ATOMIC_RELAXED, __ATOMIC_RELAXED);
 }
-static inline uint64_t with_color(uint64_t h, int c) { return (h & ~COLOR_MASK) | ((uint64_t)c << KX_COLOR_SHIFT); }
+static inline uint64_t with_color(uint64_t h, int c) { return (h & ~COLOR_MASK) | ((uint64_t)c << ZGC_COLOR_SHIFT); }
 static inline void promote_atomic(void *p) {
     if (!(__atomic_fetch_or(header(p), STABLE_BIT, __ATOMIC_RELAXED) & STABLE_BIT)) atomic_fetch_add_explicit(&c_stable_delta, 1, memory_order_relaxed);
 }
@@ -881,7 +881,7 @@ static void mg_child(void *t) {
     if (!c_major && (h & STABLE_BIT)) { atomic_store_explicit(&c_hit_stable, 1, memory_order_relaxed); return; }
     tw->traversed++;
     h = __atomic_add_fetch(header(t), 1ULL << CRC_SHIFT, __ATOMIC_RELAXED);
-    while (((h >> KX_COLOR_SHIFT) & 3) != GRAY)
+    while (((h >> ZGC_COLOR_SHIFT) & 3) != GRAY)
         /* clear the Delta bit only on the first visit of this detection (CRC 1): an incremental major may
          * see an object re-colored by a log applied between its steps, and must keep that touch visible */
         if (hcas(t, &h, (((h >> CRC_SHIFT) & CRC_MAX) == 1 ? with_color(h, GRAY) & ~DIRTY_BIT : with_color(h, GRAY)) | (c_im ? SEEN_BIT : 0))) {
@@ -894,14 +894,14 @@ static void sb_child(void *t) {
     if (!t || !is_traced(t)) return;
     uint64_t h = hload(t);
     if (h & (CAND_BIT | DEAD_BIT)) return;
-    while (((h >> KX_COLOR_SHIFT) & 3) != BLACK)
+    while (((h >> ZGC_COLOR_SHIFT) & 3) != BLACK)
         if (hcas(t, &h, with_color(h, BLACK) & ~CRC_MASK)) { im_note(t); promote_atomic(t); stack_push(&tw->black, t); break; }
 }
 static void scan_child(void *t) { if (t && is_traced(t) && !(hload(t) & CAND_BIT)) { im_note(t); stack_push(&tw->work, t); } }
 static void scan_one(void *x) {
     uint64_t h = hload(x);
-    while (((h >> KX_COLOR_SHIFT) & 3) == GRAY) {
-        int64_t ext = (int64_t)(h & KX_CNT_MASK) - (int64_t)((h >> CRC_SHIFT) & CRC_MAX);
+    while (((h >> ZGC_COLOR_SHIFT) & 3) == GRAY) {
+        int64_t ext = (int64_t)(h & ZGC_CNT_MASK) - (int64_t)((h >> CRC_SHIFT) & CRC_MAX);
         if (ext > 0) {
             if (hcas(x, &h, with_color(h, BLACK) & ~CRC_MASK)) {
                 promote_atomic(x); stack_push(&tw->black, x);
@@ -977,7 +977,7 @@ static void *helper_main(void *arg) {
     return NULL;
 }
 static void start_helpers(void) {
-    const char *e = getenv("KX_GC_THREADS");
+    const char *e = getenv("ZGC_THREADS");
     long cores = sysconf(_SC_NPROCESSORS_ONLN);
     int n = e && *e ? atoi(e) : (int)(cores < 4 ? cores : 4);
     if (n < 1) n = 1;
@@ -1051,27 +1051,27 @@ static void batch_free(Batch *b) {
     size_t n = b->nsets ? b->ends[b->nsets - 1] : 0;
     dbg_batch_bytes -= (int64_t)(sizeof(Batch) + n * sizeof(void *) + b->nsets * sizeof(size_t)); free(b);
 }
-#define SLICE_ROOTS 32768   /* KX_GC_SLICE_ROOTS; 0 = unbounded */
+#define SLICE_ROOTS 32768   /* ZGC_SLICE_ROOTS; 0 = unbounded */
 static size_t slice_roots = SLICE_ROOTS;
-static int trace_q = -1;   /* 1: KX_GC_DEBUG peaks, 2: also KX_GC_TRACE (backlog every 8 logs) */
+static int trace_q = -1;   /* 1: ZGC_DEBUG peaks, 2: also ZGC_TRACE (backlog every 8 logs) */
 static int64_t dbg_mn_roots, dbg_mn_found, dbg_mn_work;
 static size_t dbg_thr_max, dbg_roots_max, dbg_cand_max, dbg_qseen_max;
 static size_t q_seen;          /* queue length when the collector took the current log */
-static int64_t carry_q = -1;   /* KX_GC_CARRY_QUEUE: skip detection at this queue length (default 0 = never) */
+static int64_t carry_q = -1;   /* ZGC_CARRY_QUEUE: skip detection at this queue length (default 0 = never) */
 static uint64_t c_valid_after;                      /* hand-off count when the current detection ended */
 static PtrStack c_deferred;   /* buffered roots whose minor detection stopped at the old generation */
 /* Minor (major = 0): stable objects are opaque. Roots left non-white after a minor detection that hit a
  * stable object stay buffered in c_deferred; a major detection (every stable object traced) handles them
  * once MAJOR_RATIO times as many roots were deferred as there are stable objects (amortized O(1) per root). */
 static size_t detect_prepare(int major, PtrStack *rootsp);
-/* KX_GC_LEAN_STACKS (default 1): the incremental major keeps its roots in one array only. MarkGray and Scan
+/* ZGC_LEAN_STACKS (default 1): the incremental major keeps its roots in one array only. MarkGray and Scan
  * walk im_roots with a cursor instead of pushing every root onto the work stack, and roots are not listed in
  * im_seen (their SEEN bit is set; they are settled and cleared from im_roots). The work stacks then hold
  * only the traversal frontier. On huge_live_churn (10M roots) that removes three root-sized copies
- * (deferred, work, im-seen: ~380 MiB of collector stacks at the peak). KX_GC_LEAN_STACKS=0: previous behavior. */
+ * (deferred, work, im-seen: ~380 MiB of collector stacks at the peak). ZGC_LEAN_STACKS=0: previous behavior. */
 static int lean_stacks_v = -1;
 static inline int lean_stacks(void) {
-    if (__builtin_expect(lean_stacks_v < 0, 0)) { const char *e = getenv("KX_GC_LEAN_STACKS"); lean_stacks_v = !(e && *e == '0'); }
+    if (__builtin_expect(lean_stacks_v < 0, 0)) { const char *e = getenv("ZGC_LEAN_STACKS"); lean_stacks_v = !(e && *e == '0'); }
     return lean_stacks_v;
 }
 static void detect_finish(int major, PtrStack roots, size_t k, int hit_stable);
@@ -1129,7 +1129,7 @@ static size_t detect_prepare(int major, PtrStack *rootsp) {
      * afterwards (pass 2); otherwise a root could be freed while it is being traced. */
     for (size_t i = 0; i < roots.len; i++) {
         void *s = roots.items[i];
-        clr_bit(s, KX_BUF_BIT);
+        clr_bit(s, ZGC_BUF_BIT);
         if (has(s, ZOMBIE_BIT)) { clr_bit(s, ZOMBIE_BIT); ret_push(s); roots.items[i] = NULL; continue; }
         if (has(s, DEAD_BIT) && !has(s, CAND_BIT)) { clr_bit(s, DEAD_BIT); release_dead(s); roots.items[i] = NULL; }
     }
@@ -1166,7 +1166,7 @@ static void detect_finish(int major, PtrStack roots, size_t k, int hit_stable) {
     if (!major && hit_stable)
         for (size_t i = 0; i < k; i++) {
             void *s = roots.items[i];
-            if (!has(s, CAND_BIT) && !has(s, KX_BUF_BIT)) { set_bit(s, KX_BUF_BIT); stack_push(&c_deferred, s); c_deferred_new++; }
+            if (!has(s, CAND_BIT) && !has(s, ZGC_BUF_BIT)) { set_bit(s, ZGC_BUF_BIT); stack_push(&c_deferred, s); c_deferred_new++; }
         }
     free(roots.items);
     close_sets();
@@ -1178,20 +1178,20 @@ static void detect_finish(int major, PtrStack roots, size_t k, int hit_stable) {
 // Bacon & Rajan's concurrent collector: every touched object is dirty (the Delta bit is cleared only on an
 // object's first visit), and candidates are still checked by Delta + Sigma with current counts. While a
 // major is in progress, minors run as side minors (own colors / counts in a hash table, see
-// side_minor; KX_GC_SIDE_MINOR=0 pauses them instead), and logs, validation and freeing go on: every object the major visits is marked
+// side_minor; ZGC_SIDE_MINOR=0 pauses them instead), and logs, validation and freeing go on: every object the major visits is marked
 // SEEN (header bit 63) and listed; a SEEN object that dies or whose cycle is freed is held (DEAD bit set,
 // memory not returned) until the major ends, since the trace's stacks may still point to it, and the trace
 // never follows the fields of a dead or held object. Objects the major never visited are returned at once:
 // the trace can only reach them through a live object, and a live object cannot point to freed memory.
-// Step size: KX_GC_MAJOR_STEP_US (default 1000) of tracing per applied log, in 512-visit pieces; with
-// KX_GC_MAJOR_STEP_US=0, a fixed KX_GC_MAJOR_STEP visits (default 2048).
-#define MAJOR_STEP 2048       /* visits per step when KX_GC_MAJOR_STEP_US=0 */
+// Step size: ZGC_MAJOR_STEP_US (default 1000) of tracing per applied log, in 512-visit pieces; with
+// ZGC_MAJOR_STEP_US=0, a fixed ZGC_MAJOR_STEP visits (default 2048).
+#define MAJOR_STEP 2048       /* visits per step when ZGC_MAJOR_STEP_US=0 */
 #define MAJOR_STEP_US 1000    /* default: steps of 512 visits until 1 ms per log has passed */
 static int im_state;                 /* 0 none, 1 MarkGray, 2 Scan */
 static PtrStack im_roots; static size_t im_k, im_cur;   /* im_cur: lean-stacks cursor into im_roots */
 static int64_t im_step_budget = -1, im_m0, im_w0, im_steps;
-static int incremental_major = -1;   /* KX_GC_INC_MAJOR (default 1) */
-static int side_minors = 1;          /* KX_GC_SIDE_MINOR (default 1): minors keep running during a major */
+static int incremental_major = -1;   /* ZGC_INC_MAJOR (default 1) */
+static int side_minors = 1;          /* ZGC_SIDE_MINOR (default 1): minors keep running during a major */
 static void major_adapt(void);
 static int64_t im_step_ns = -1, dbg_held, dbg_held_max;
 static inline int im_dead(void *x) { return ref_count(x) == 0 || has(x, DEAD_BIT); }
@@ -1231,8 +1231,8 @@ static int im_step(int64_t budget) {
         if (w->black.len) { void *y = stack_pop(&w->black); if (!im_dead(y)) vtab(y)->trav(y, sb_child); }
         else if (w->work.len || (lean && im_cur < im_k)) {
             void *x = w->work.len ? stack_pop(&w->work) : im_roots.items[im_cur++]; uint64_t h = hload(x);
-            if (((h >> KX_COLOR_SHIFT) & 3) == GRAY) {
-                int64_t ext = (int64_t)(h & KX_CNT_MASK) - (int64_t)((h >> CRC_SHIFT) & CRC_MAX);
+            if (((h >> ZGC_COLOR_SHIFT) & 3) == GRAY) {
+                int64_t ext = (int64_t)(h & ZGC_CNT_MASK) - (int64_t)((h >> CRC_SHIFT) & CRC_MAX);
                 if (ext > 0) { set_color(x, BLACK); set_crc(x, 0); promote_atomic(x); stack_push(&w->black, x); }
                 else { set_color(x, WHITE); if (!im_dead(x)) vtab(x)->trav(x, scan_child); }
             }
@@ -1287,7 +1287,7 @@ static inline int sm_opaque(void *t) {
     uint64_t h = *header(t);
     if (h & SEEN_BIT) { sm_hit_seen = 1; return 1; }
     if (h & STABLE_BIT) { sm_hit_stable = 1; return 1; }
-    return (h & (CAND_BIT | DEAD_BIT)) || (h & KX_CNT_MASK) == 0;
+    return (h & (CAND_BIT | DEAD_BIT)) || (h & ZGC_CNT_MASK) == 0;
 }
 static void sm_mg_child(void *t) {
     if (!t || !is_traced(t) || sm_opaque(t)) return;
@@ -1315,14 +1315,14 @@ static void side_minor(void) {
     sm_roots.len = 0;
     for (size_t i = 0; i < roots.len; i++) {   /* pass 1, as in detect_prepare */
         void *x = roots.items[i];
-        clr_bit(x, KX_BUF_BIT);
+        clr_bit(x, ZGC_BUF_BIT);
         if (has(x, ZOMBIE_BIT)) { clr_bit(x, ZOMBIE_BIT); ret_push(x); roots.items[i] = NULL; continue; }
         if (has(x, DEAD_BIT) && !has(x, CAND_BIT)) { clr_bit(x, DEAD_BIT); release_dead(x); roots.items[i] = NULL; }
     }
     for (size_t i = 0; i < roots.len; i++) {
         void *x = roots.items[i];
         if (!x || has(x, CAND_BIT | DEAD_BIT) || ref_count(x) == 0) continue;
-        if (has(x, SEEN_BIT)) { set_bit(x, KX_BUF_BIT); stack_push(&sm_retry, x); continue; }
+        if (has(x, SEEN_BIT)) { set_bit(x, ZGC_BUF_BIT); stack_push(&sm_retry, x); continue; }
         set_color(x, BLACK);                  /* leaves the root buffer; the major may trace it like any object */
         SmEnt *e = sm_find(x, 1);
         if (e->col != SM_NONE) continue;
@@ -1351,9 +1351,9 @@ static void side_minor(void) {
     }
     for (size_t i = 0; i < sm_roots.len; i++) {   /* live-looking roots whose trace was cut short: retry later */
         void *x = sm_roots.items[i];
-        if (has(x, CAND_BIT) || has(x, KX_BUF_BIT)) continue;
-        if (sm_hit_seen) { set_color(x, PURPLE); set_bit(x, KX_BUF_BIT); stack_push(&sm_retry, x); }
-        else if (sm_hit_stable) { set_bit(x, KX_BUF_BIT); stack_push(&c_deferred, x); c_deferred_new++; }
+        if (has(x, CAND_BIT) || has(x, ZGC_BUF_BIT)) continue;
+        if (sm_hit_seen) { set_color(x, PURPLE); set_bit(x, ZGC_BUF_BIT); stack_push(&sm_retry, x); }
+        else if (sm_hit_stable) { set_bit(x, ZGC_BUF_BIT); stack_push(&c_deferred, x); c_deferred_new++; }
     }
     dbg_roots_k += (int64_t)sm_roots.len;
     memset(sm_tab, 0, sm_cap * sizeof(SmEnt)); sm_n = 0;
@@ -1395,13 +1395,13 @@ static size_t validate(uint64_t id, Members m) {
         for (size_t i = 0; i < m.n; i++) { void *x = m.a[i]; vtab(x)->trav(x, free_cycle_child); }
         rt_trav_mode = pm;
         /* Count zeroed: a root hint logged before a member's memory went back (m_held) must see it dead. */
-        for (size_t i = 0; i < m.n; i++) { void *x = m.a[i]; clr_bit(x, CAND_BIT); set_color(x, BLACK); set_crc(x, 0); *header(x) &= ~KX_CNT_MASK; if (has(x, KX_BUF_BIT)) set_bit(x, ZOMBIE_BIT); else ret_push(x); }
+        for (size_t i = 0; i < m.n; i++) { void *x = m.a[i]; clr_bit(x, CAND_BIT); set_color(x, BLACK); set_crc(x, 0); *header(x) &= ~ZGC_CNT_MASK; if (has(x, ZGC_BUF_BIT)) set_bit(x, ZOMBIE_BIT); else ret_push(x); }
         freed = m.n; dbg_pass++;
     } else {
         for (size_t i = 0; i < m.n; i++) {
             void *x = m.a[i];
             clr_bit(x, CAND_BIT); set_color(x, BLACK); set_crc(x, 0);
-            if (has(x, DEAD_BIT)) { if (has(x, KX_BUF_BIT)) release_zombie(x); else release_dead(x); }
+            if (has(x, DEAD_BIT)) { if (has(x, ZGC_BUF_BIT)) release_zombie(x); else release_dead(x); }
             else if (ref_count(x) > 0) possible_root(x);
         }
     }
@@ -1429,9 +1429,9 @@ static size_t validate_ready(uint64_t upto, int force) {
 // queued log mentions a member or a member's traced child (the objects validation reads or decrements),
 // applying those logs first would not change anything validation looks at, so the batch is validated at
 // once. Otherwise it waits as before. Queued logs are immutable once handed off; scanning them is bounded
-// by EARLY_SCAN_MAX entries (KX_GC_EARLY_SCAN; 0 disables).
+// by EARLY_SCAN_MAX entries (ZGC_EARLY_SCAN; 0 disables).
 #define EARLY_SCAN_MAX (32 * LOG_CAP)
-/* ...and to EARLY_SCAN_PER_MEMBER queued entries per batch member (KX_GC_EARLY_SCAN_PER_MEMBER; 0: no such
+/* ...and to EARLY_SCAN_PER_MEMBER queued entries per batch member (ZGC_EARLY_SCAN_PER_MEMBER; 0: no such
  * bound): scanning the queue then costs no more than the member set the scan is checked against (a
  * member and its traced children, about 3 inserts per member). Scanning the whole queue for every small
  * batch was most of the collector's time when every batch went early (kt live_heap_churn: ~600 members
@@ -1463,8 +1463,8 @@ static int ps_has(PSet *s, void *p) {
 static void es_child(void *t) { if (t && is_traced(t)) ps_add(&es, t); }
 #define ES_MAX_LOGS 64
 static size_t try_early(uint64_t applied_seq) {
-    if (early_scan_max < 0) { const char *e = getenv("KX_GC_EARLY_SCAN"); early_scan_max = e && *e ? atoll(e) : EARLY_SCAN_MAX; }
-    if (early_scan_per_member < 0) { const char *e = getenv("KX_GC_EARLY_SCAN_PER_MEMBER"); early_scan_per_member = e && *e ? atoll(e) : EARLY_SCAN_PER_MEMBER; }
+    if (early_scan_max < 0) { const char *e = getenv("ZGC_EARLY_SCAN"); early_scan_max = e && *e ? atoll(e) : EARLY_SCAN_MAX; }
+    if (early_scan_per_member < 0) { const char *e = getenv("ZGC_EARLY_SCAN_PER_MEMBER"); early_scan_per_member = e && *e ? atoll(e) : EARLY_SCAN_PER_MEMBER; }
     if (!early_scan_max) return 0;
     Log *pend[ES_MAX_LOGS]; size_t np = 0, entries = 0; uint64_t h;
     pthread_mutex_lock(&mu);
@@ -1518,7 +1518,7 @@ static void major_adapt(void) {
 }
 static void *collector_main(void *arg) {
     (void)arg;
-    { const char *e = getenv("KX_GC_SLICE_ROOTS"); if (e && *e) slice_roots = (size_t)atoll(e); } { const char *e = getenv("KX_GC_MAJOR_RATIO"); if (e && atoll(e) > 0) major_ratio = major_ratio_base = atoll(e); }   /* tests: majors sooner */
+    { const char *e = getenv("ZGC_SLICE_ROOTS"); if (e && *e) slice_roots = (size_t)atoll(e); } { const char *e = getenv("ZGC_MAJOR_RATIO"); if (e && atoll(e) > 0) major_ratio = major_ratio_base = atoll(e); }   /* tests: majors sooner */
     start_helpers();
     pthread_mutex_lock(&mu);
     for (;;) {
@@ -1546,16 +1546,16 @@ static void *collector_main(void *arg) {
             int64_t tb = rt_nanos(); size_t freed = validate_ready(l->seq, 0); freed += try_early(l->seq);
             int64_t tc = rt_nanos(); dbg_t_apply += tb - ta; dbg_t_valid += tc - tb;
             int64_t major_at = major_ratio * (c_stable_n > (int64_t)c_threshold ? c_stable_n : (int64_t)c_threshold);
-            /* Carry-over (opt-in, KX_GC_CARRY_QUEUE): while the queue holds that many logs, only apply logs and
+            /* Carry-over (opt-in, ZGC_CARRY_QUEUE): while the queue holds that many logs, only apply logs and
              * leave detection (roots stay buffered) for a later log, unless the buffer grew 8x past the
              * threshold. Detection work then never stacks up behind a full queue. */
-            if (carry_q < 0) { const char *e = getenv("KX_GC_CARRY_QUEUE"); carry_q = e && *e ? atoll(e) : 0; }
+            if (carry_q < 0) { const char *e = getenv("ZGC_CARRY_QUEUE"); carry_q = e && *e ? atoll(e) : 0; }
             int behind = carry_q > 0 && (int64_t)q_seen >= carry_q && c_roots.len < 8 * c_threshold;
             if (incremental_major < 0) {
-                const char *e = getenv("KX_GC_INC_MAJOR"); incremental_major = e && *e ? *e != '0' : 1;
-                e = getenv("KX_GC_MAJOR_STEP"); im_step_budget = e && *e ? atoll(e) : MAJOR_STEP;
-                e = getenv("KX_GC_SIDE_MINOR"); side_minors = e && *e ? *e != '0' : 1;
-                e = getenv("KX_GC_MAJOR_STEP_US"); im_step_ns = (e && *e ? atoll(e) : MAJOR_STEP_US) * 1000;
+                const char *e = getenv("ZGC_INC_MAJOR"); incremental_major = e && *e ? *e != '0' : 1;
+                e = getenv("ZGC_MAJOR_STEP"); im_step_budget = e && *e ? atoll(e) : MAJOR_STEP;
+                e = getenv("ZGC_SIDE_MINOR"); side_minors = e && *e ? *e != '0' : 1;
+                e = getenv("ZGC_MAJOR_STEP_US"); im_step_ns = (e && *e ? atoll(e) : MAJOR_STEP_US) * 1000;
             }
             if (im_state) {
                 int64_t td = rt_nanos();
@@ -1595,9 +1595,9 @@ static void *collector_main(void *arg) {
                 log_cap_follow();
             }
             gc_st.reclaimed += (int64_t)freed;
-            /* KX_GC_DEBUG peaks / KX_GC_TRACE: in-flight backlog (buffered roots, candidate members waiting for
+            /* ZGC_DEBUG peaks / ZGC_TRACE: in-flight backlog (buffered roots, candidate members waiting for
              * their Delta test, dead objects not yet handed back, queued logs) */
-            if (trace_q < 0) { const char *te = getenv("KX_GC_TRACE"), *de = getenv("KX_GC_DEBUG"); trace_q = (te && *te) ? 2 : (de && *de) ? 1 : 0; }
+            if (trace_q < 0) { const char *te = getenv("ZGC_TRACE"), *de = getenv("ZGC_DEBUG"); trace_q = (te && *te) ? 2 : (de && *de) ? 1 : 0; }
             if (trace_q) {
                 size_t cm = 0; for (Batch *b = cands; b; b = b->next) cm += b->nsets ? b->ends[b->nsets - 1] : 0;
                 if (c_threshold > dbg_thr_max) dbg_thr_max = c_threshold;
@@ -1628,7 +1628,7 @@ static void *collector_main(void *arg) {
 }
 
 static void epoch_debug(void) {
-    const char *e = getenv("KX_GC_DEBUG");
+    const char *e = getenv("ZGC_DEBUG");
     if (e && *e) fprintf(stderr, "epoch: peaks boost=%zu threshold=%zu roots=%zu cand-members=%zu queue-seen=%zu minors roots=%lld found=%lld work=%lld\n", (size_t)atomic_load(&log_boost), dbg_thr_max, dbg_roots_max, dbg_cand_max, dbg_qseen_max, (long long)dbg_mn_roots, (long long)dbg_mn_found, (long long)dbg_mn_work);
     if (e && *e) fprintf(stderr, "epoch: deferred-live=%lld flushes=%lld swept=%lld epochs=%lld logs=%lld detections=%lld sets=%lld pass=%lld fail-delta=%lld fail-sigma=%lld dead=%lld majors=%lld stable=%lld deferred=%zu\n",
         (long long)dbg_deferred_live, (long long)dbg_flushes, (long long)dbg_swept, (long long)ep_epochs, (long long)dbg_logs, (long long)ep_detections, (long long)dbg_sets, (long long)dbg_pass, (long long)dbg_fail_delta, (long long)dbg_fail_sigma, (long long)dbg_dead, (long long)dbg_majors, (long long)c_stable_n, c_deferred.len);
@@ -1649,7 +1649,7 @@ static void epoch_debug(void) {
     }
 }
 /* Program exit drains the queue only when someone looks at the heap afterwards: --leak-check
- * (RT_LEAKCHECK) and --alloc malloc (ASan / macOS leaks builds), or KX_GC_EXIT_DRAIN=1. Otherwise the
+ * (RT_LEAKCHECK) and --alloc malloc (ASan / macOS leaks builds), or ZGC_EXIT_DRAIN=1. Otherwise the
  * process exits with the queue as it is, and the OS reclaims the memory. */
 #if defined(RT_LEAKCHECK) || defined(RT_PLAIN_MALLOC)
 #define EXIT_DRAIN_DEFAULT 1
@@ -1657,7 +1657,7 @@ static void epoch_debug(void) {
 #define EXIT_DRAIN_DEFAULT 0
 #endif
 static int exit_drain(void) {
-    const char *e = getenv("KX_GC_EXIT_DRAIN");
+    const char *e = getenv("ZGC_EXIT_DRAIN");
     return e && *e ? *e != '0' : EXIT_DRAIN_DEFAULT;
 }
 /* Stop-the-world: hand off the log, wait for the collector, drain all garbage. Called only at exit. */
@@ -1688,7 +1688,7 @@ void rt_gc_collect(void) {
     epoch_debug();
 }
 const char *rt_gc_name(void) { return "epoch"; }
-void rt_gc_stats(KxGcStats *out) {
+void rt_gc_stats(ZgcStats *out) {
     pthread_mutex_lock(&mu);   /* collector-side counters are updated under no lock; read them quiescent */
     *out = gc_st;
     pthread_mutex_unlock(&mu);

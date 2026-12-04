@@ -1,9 +1,8 @@
-//! Standalone host for symbols `kxgc.h` says the runtime provides.
-//! ZKotlin supplies these from `compiler/runtime/runtime.c`; tests and benches use this file. This file is the
-//! native equivalent used by tests and benches.
+//! Standalone host for symbols `zgc.h` says the runtime provides.
+//! A consumer supplies these callbacks; standalone tests and benchmarks use this host.
 //!
 //! Clock:
-//! - macOS: `clock_gettime_nsec_np(CLOCK_UPTIME_RAW)` (same as ZKotlin runtime.c)
+//! - macOS: `clock_gettime_nsec_np(CLOCK_UPTIME_RAW)`
 //! - elsewhere: `clock_gettime(CLOCK_MONOTONIC)`
 const std = @import("std");
 const builtin = @import("builtin");
@@ -13,7 +12,7 @@ pub export var rt_rel_draining: c_int = 0;
 pub export var rt_relo_owner: c_int = 0;
 pub export threadlocal var rt_trav_mode: c_int = 0;
 
-/// Pause histogram for percentiles (KX_GC_STATS-style p50/p99). runtime.c keeps every pause in a
+/// Pause histogram for percentiles (ZGC_STATS-style p50/p99). The reference C host keeps every pause in a
 /// growing array; an epoch run has hundreds of thousands of boundary pauses, so that array was
 /// ~2 MiB of the bench's peak RSS. Log-linear buckets instead: exact below 16 ns, then 16 linear
 /// sub-buckets per power of two (≤ 1/16 relative error), fixed 7.5 KiB.
@@ -78,7 +77,7 @@ pub export fn rt_nanos() i64 {
 
 pub export fn rt_panic(msg: [*:0]const u8) noreturn {
     var buf: [512]u8 = undefined;
-    const line = std.fmt.bufPrint(&buf, "Exception in thread \"main\" java.lang.IllegalStateException: {s}\n", .{std.mem.span(msg)}) catch {
+    const line = std.fmt.bufPrint(&buf, "ZGC panic: {s}\n", .{std.mem.span(msg)}) catch {
         c.abort();
     };
     _ = c.write(2, line.ptr, line.len);

@@ -9,7 +9,7 @@ docs/benchmarks/charts/zgc_charts.py (pyrlyn-charts library, SVG + PNG; install 
 collectors and Boehm; collectors: every zgc configuration, no Boehm), three charts:
   <group>-throughput-latency  kernel time per case (lower is better) + ns per operation (ops.c)
   <group>-memory              peak RSS (wait4) and average RSS (sampled) per case
-  <group>-pauses              max and p99 GC pause per case (collector's own KX_GC_STATS)
+  <group>-pauses              max and p99 GC pause per case (collector's own ZGC_STATS)
 """
 import csv, json, os, statistics, sys
 from collections import defaultdict

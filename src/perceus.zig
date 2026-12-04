@@ -1,6 +1,6 @@
 //! Perceus RC + synchronous trial deletion. Port of `perceus/gc.c`.
 const std = @import("std");
-const kx = @import("kxgc");
+const abi = @import("zgc");
 const host = @import("host");
 const regions = @import("common/regions.zig");
 const obj = @import("common/object.zig");
@@ -14,7 +14,7 @@ const TD = td_mod.TrialDeletion(true);
 var td = TD{};
 var cc_roots = obj.PtrStack{};
 var cc_running: bool = false;
-var gc_stats = kx.Stats{};
+var gc_stats = abi.Stats{};
 
 /// Generations (perceus/gc.c): a collection is minor unless a major one is due. A minor collection takes
 /// the roots buffered since the last one and stops at old objects; its old roots, and its live roots if it
@@ -298,7 +298,7 @@ pub export fn rt_gc_collect() void {
 pub export fn rt_gc_name() [*:0]const u8 {
     return "perceus";
 }
-pub export fn rt_gc_stats(out: *kx.Stats) void {
+pub export fn rt_gc_stats(out: *abi.Stats) void {
     out.* = gc_stats;
 }
 
@@ -324,7 +324,7 @@ pub export fn rt_gc_write_barrier(o: ?*anyopaque) void {
 }
 pub export fn rt_gc_root_hint(p: ?*anyopaque) void {
     const o = p orelse return;
-    if ((obj.header(o).* & kx.CNT_MASK) != 0) rt_cc_possible_root(o);
+    if ((obj.header(o).* & abi.CNT_MASK) != 0) rt_cc_possible_root(o);
 }
 pub export fn rt_gc_free_later(p: ?*anyopaque) void {
     _ = p;

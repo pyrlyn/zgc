@@ -1,9 +1,9 @@
-// Incremental cycle collector (zkotlinc --gc=incremental): the default GC (Perceus-style RC + Bacon & Rajan
+// Incremental cycle collector (Perceus-style RC + Bacon & Rajan
 // trial deletion) with the root buffer processed in slices under a per-step time budget.
 //
 // A step takes buffered roots in slices of CC_SLICE and runs MarkRoots / ScanRoots / CollectRoots on each
 // slice (trial deletion is correct for any subset of the candidate roots). After each slice it checks the
-// budget (KX_GC_BUDGET_US, default 500 us); unprocessed roots stay buffered for the next step, which runs
+// budget (ZGC_BUDGET_US, default 500 us); unprocessed roots stay buffered for the next step, which runs
 // after CC_STEP_ROOTS more candidate roots. A garbage object that is still in the buffer (a later slice's
 // root) is released but not freed: it is left black with count zero, exactly like rt_cc_dead, and its
 // own slice frees it. Program exit and rt_gc_collect run all slices without a budget.
@@ -21,13 +21,13 @@
 
 #define CC_SLICE 64                       /* roots per atomic slice */
 #define CC_STEP_ROOTS 2000                /* new roots before an unfinished step resumes */
-#define CC_DEFAULT_BUDGET_US 500          /* KX_GC_BUDGET_US default */
+#define CC_DEFAULT_BUDGET_US 500          /* ZGC_BUDGET_US default */
 
 static PtrStack cc_roots;                 /* buffered possible roots (each has the buffered bit set) */
 static size_t cc_trigger = CC_MIN_THRESHOLD;  /* buffer length that starts the next step (cc_threshold's start) */
 static int cc_running;                    /* re-entrancy guard */
-static int64_t cc_budget_ns = -1;         /* per-step budget, read lazily from KX_GC_BUDGET_US */
-static KxGcStats gc_stats;
+static int64_t cc_budget_ns = -1;         /* per-step budget, read lazily from ZGC_BUDGET_US */
+static ZgcStats gc_stats;
 
 static void collect_step(int full);
 
@@ -195,7 +195,7 @@ static size_t collect_slice(void **roots, size_t n, int with_set) {
 
 static int64_t budget_ns(void) {
     if (cc_budget_ns < 0) {
-        const char *env = getenv("KX_GC_BUDGET_US");
+        const char *env = getenv("ZGC_BUDGET_US");
         cc_budget_ns = (env && *env ? atoll(env) : CC_DEFAULT_BUDGET_US) * 1000;
     }
     return cc_budget_ns;
@@ -295,4 +295,4 @@ void rt_gc_collect(void) {
     cc_force_major = 0;
 }
 const char *rt_gc_name(void) { return "incremental"; }
-void rt_gc_stats(KxGcStats *out) { *out = gc_stats; }
+void rt_gc_stats(ZgcStats *out) { *out = gc_stats; }

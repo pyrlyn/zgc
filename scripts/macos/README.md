@@ -47,7 +47,6 @@ Darwin and enables full LTO only for ELF/COFF. Do not use mise 0.17.0.
 
 Outputs go to `artifacts/macos-local/` (not the frozen Linux VM baseline).
 
-## Kotlin benches
+## Consumer integration
 
-`bench/micro.sh`, `bench/compare.sh`, and `tests/kt` still need `zkotlinc`.
-That is an explicit remaining blocker, not a claimed baseline.
+Compiler-specific benchmark and test harnesses are maintained in [ZKotlin](https://github.com/pyrlyn/zkotlin/tree/main/native/gc/c).

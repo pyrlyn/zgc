@@ -3,12 +3,12 @@
 //! class (two traced fields and an acyclic payload), Pay an acyclic class that may hold a reference to an Obj.
 const std = @import("std");
 const gc = @import("collector");
-const kx = @import("kxgc");
+const abi = @import("zgc");
 const host = @import("host");
 
 const Obj = extern struct {
     hdr: u64,
-    vt: *const kx.VTab,
+    vt: *const abi.VTab,
     a: ?*Obj,
     b: ?*Obj,
     p: ?*Pay,
@@ -16,7 +16,7 @@ const Obj = extern struct {
 };
 const Pay = extern struct {
     hdr: u64,
-    vt: *const kx.VTab,
+    vt: *const abi.VTab,
     ref: ?*Obj,
     val: i64,
 };
@@ -34,7 +34,7 @@ fn check(cond: bool, what: []const u8) void {
     }
 }
 
-fn objTrav(p: ?*anyopaque, visit: ?kx.VisitFn) callconv(.c) void {
+fn objTrav(p: ?*anyopaque, visit: ?abi.VisitFn) callconv(.c) void {
     const o: *Obj = @ptrCast(@alignCast(p));
     visit.?(o.a);
     visit.?(o.b);
@@ -53,9 +53,9 @@ fn objFree(p: ?*anyopaque) callconv(.c) void {
 fn objRel(p: ?*anyopaque) callconv(.c) void {
     const o: *Obj = @ptrCast(@alignCast(p orelse return));
     const c1 = o.hdr -% 1;
-    if (c1 & kx.CNT_MASK != 0) {
-        if (c1 & kx.BUF_BIT != 0) {
-            o.hdr = c1 | kx.COLOR_MASK;
+    if (c1 & abi.CNT_MASK != 0) {
+        if (c1 & abi.BUF_BIT != 0) {
+            o.hdr = c1 | abi.COLOR_MASK;
             return;
         }
         o.hdr = c1;
@@ -66,15 +66,15 @@ fn objRel(p: ?*anyopaque) callconv(.c) void {
     objRel(o.a);
     objRel(o.b);
     payRel(o.p);
-    if (o.hdr & kx.BUF_BIT != 0) {
-        o.hdr &= ~kx.COLOR_MASK;
+    if (o.hdr & abi.BUF_BIT != 0) {
+        o.hdr &= ~abi.COLOR_MASK;
         return;
     }
     objFree(o);
 }
-const obj_vt: kx.VTab = .{ .rel = objRel, .trav = objTrav, .relo = objRelo, .freemem = objFree, .cyclic = @ptrFromInt(1) };
+const obj_vt: abi.VTab = .{ .rel = objRel, .trav = objTrav, .relo = objRelo, .freemem = objFree, .cyclic = @ptrFromInt(1) };
 
-fn payTrav(p: ?*anyopaque, visit: ?kx.VisitFn) callconv(.c) void {
+fn payTrav(p: ?*anyopaque, visit: ?abi.VisitFn) callconv(.c) void {
     visit.?(@as(*Pay, @ptrCast(@alignCast(p))).ref);
 }
 fn payRelo(_: ?*anyopaque) callconv(.c) void {}
@@ -90,7 +90,7 @@ fn payRel(p: ?*anyopaque) callconv(.c) void {
     objRel(q.ref);
     payFree(q);
 }
-const pay_vt: kx.VTab = .{ .rel = payRel, .trav = payTrav, .relo = payRelo, .freemem = payFree, .cyclic = null };
+const pay_vt: abi.VTab = .{ .rel = payRel, .trav = payTrav, .relo = payRelo, .freemem = payFree, .cyclic = null };
 
 /// A new object with `refs` references (0: only the edges added later count).
 fn newObj(v: i64, refs: u64) *Obj {
@@ -107,7 +107,7 @@ fn newPay(v: i64, ref: ?*Obj) *Pay {
     return q;
 }
 fn countOf(o: *Obj) u64 {
-    return o.hdr & kx.CNT_MASK;
+    return o.hdr & abi.CNT_MASK;
 }
 fn linkA(from: *Obj, to: *Obj) void {
     from.a = to;
@@ -123,7 +123,7 @@ fn touch(o: *Obj) void {
     objRel(o);
 }
 fn isBlackUnbuffered(o: *Obj) bool {
-    return gc.debugColor(o) == kx.BLACK and !gc.debugIsBuffered(o);
+    return gc.debugColor(o) == abi.BLACK and !gc.debugIsBuffered(o);
 }
 fn allocNodes(n: usize) []*Obj {
     return std.heap.page_allocator.alloc(*Obj, n) catch @panic("test allocation");
@@ -145,7 +145,7 @@ fn collect() void {
 const FANOUT = 64;
 const Node = extern struct {
     hdr: u64,
-    vt: *const kx.VTab,
+    vt: *const abi.VTab,
     edges: [FANOUT]?*Node,
 };
 var node_freed: usize = 0;
@@ -161,12 +161,12 @@ fn nodeFree(p: ?*anyopaque) callconv(.c) void {
 fn nodeRelo(_: ?*anyopaque) callconv(.c) void {
     node_released += 1;
 }
-fn nodeTrav(p: ?*anyopaque, visit: ?kx.VisitFn) callconv(.c) void {
+fn nodeTrav(p: ?*anyopaque, visit: ?abi.VisitFn) callconv(.c) void {
     node_visits += 1;
     const n: *Node = @ptrCast(@alignCast(p));
     for (n.edges) |e| visit.?(e);
 }
-const node_vt: kx.VTab = .{ .rel = nodeRel, .trav = nodeTrav, .relo = nodeRelo, .freemem = nodeFree, .cyclic = @ptrFromInt(1) };
+const node_vt: abi.VTab = .{ .rel = nodeRel, .trav = nodeTrav, .relo = nodeRelo, .freemem = nodeFree, .cyclic = @ptrFromInt(1) };
 fn nodeNew() *Node {
     const n: *Node = @ptrCast(@alignCast(gc.rt_alloc_trace(@sizeOf(Node)).?));
     n.* = .{ .hdr = 0, .vt = &node_vt, .edges = @splat(null) };
@@ -193,7 +193,7 @@ fn traversal(count: usize) void {
     check(node_freed == 0 and node_released == 0 and node_visits == 2 * count, "live ring restored");
     for (nodes, 0..) |n, i| {
         check(gc.debugRefCount(n) == FANOUT + @as(u32, if (i == count - 1) 1 else 0), "ring count");
-        check(gc.debugColor(n) == kx.BLACK and !gc.debugIsBuffered(n), "ring black");
+        check(gc.debugColor(n) == abi.BLACK and !gc.debugIsBuffered(n), "ring black");
     }
     check(gc.debugCapacity() <= 2 * count, "each object enters the array once");
     nodes[count - 1].hdr -= 1;
@@ -244,7 +244,7 @@ fn allocAndStorage() void {
     check(m3 != null, "mem_alloc");
     gc.rt_gc_mem_free(m3);
     check(std.mem.eql(u8, std.mem.span(gc.rt_gc_name()), "compact"), "name");
-    var st: kx.Stats = .{ .collections = 7, .reclaimed = 7 };
+    var st: abi.Stats = .{ .collections = 7, .reclaimed = 7 };
     gc.rt_gc_stats(&st);
     check(st.collections == 0 and st.reclaimed == 0 and st.pause_ns_total == 0 and st.pause_ns_max == 0, "no statistics");
 }
@@ -258,7 +258,7 @@ fn acyclicAndShared() void {
     check(objs_freed == f0 + 2 and pays_live == 0 and gc.debugBuffered() == 0, "acyclic chain freed by RC");
     const s = newObj(4, 2);
     objRel(s);
-    check(gc.debugIsBuffered(s) and gc.debugColor(s) == kx.PURPLE and countOf(s) == 1, "release to non-zero buffers");
+    check(gc.debugIsBuffered(s) and gc.debugColor(s) == abi.PURPLE and countOf(s) == 1, "release to non-zero buffers");
     collect();
     check(objs_freed == f0 + 2 and isBlackUnbuffered(s) and countOf(s) == 1 and s.val == 4, "shared object survives");
     objRel(s);
@@ -375,9 +375,9 @@ fn bufferedThenFreed() void {
     const x = newObj(1, 2);
     x.p = newPay(1, null);
     objRel(x);
-    check(gc.debugIsBuffered(x) and gc.debugColor(x) == kx.PURPLE, "buffered purple");
+    check(gc.debugIsBuffered(x) and gc.debugColor(x) == abi.PURPLE, "buffered purple");
     objRel(x);
-    check(objs_freed == f0 and pays_live == p0 and gc.debugColor(x) == kx.BLACK and gc.debugIsBuffered(x), "dead buffered object waits, fields released");
+    check(objs_freed == f0 and pays_live == p0 and gc.debugColor(x) == abi.BLACK and gc.debugIsBuffered(x), "dead buffered object waits, fields released");
     collect();
     check(objs_freed == f0 + 1, "the next collection frees it");
 }
@@ -431,7 +431,7 @@ fn releasesDuringFree() void {
     check(gc.debugIsBuffered(x) and countOf(x) == 1 and gc.debugIsBuffered(inner[2]), "new roots kept for the next collection");
     check(gc.debugBuffered() == 2, "only the new roots stay buffered");
     objRel(x);
-    check(gc.debugColor(x) == kx.BLACK and objs_freed == f0 + 5 + loops, "new root dead, waits");
+    check(gc.debugColor(x) == abi.BLACK and objs_freed == f0 + 5 + loops, "new root dead, waits");
     collect();
     check(objs_freed == f0 + 3 + 2 + 4 + 1 + loops and pays_live == p0, "inner ring and x freed");
 }
@@ -446,12 +446,12 @@ fn ccDeadAndHint() void {
     objRel(y);
     y.hdr -= 1;
     gc.rt_cc_dead(y);
-    check(objs_freed == f0 + 1 and gc.debugColor(y) == kx.BLACK and gc.debugIsBuffered(y), "rt_cc_dead leaves a buffered object");
+    check(objs_freed == f0 + 1 and gc.debugColor(y) == abi.BLACK and gc.debugIsBuffered(y), "rt_cc_dead leaves a buffered object");
     collect();
     check(objs_freed == f0 + 2, "collected later");
     const h = newObj(3, 1);
     gc.rt_gc_root_hint(h);
-    check(gc.debugIsBuffered(h) and gc.debugColor(h) == kx.PURPLE, "root hint buffers");
+    check(gc.debugIsBuffered(h) and gc.debugColor(h) == abi.PURPLE, "root hint buffers");
     gc.rt_gc_root_hint(h);
     check(gc.debugBuffered() == 1, "once");
     collect();

@@ -1,6 +1,6 @@
 # GC per-operation micro-benchmarks
 
-`ops.c` drives the GC interface (`compiler/gc/kxgc.h`) the way generated code does for a possibly cyclic
+`ops.c` drives the GC interface (`zgc.h`) the way generated code does for a possibly cyclic
 class, one operation shape at a time; `./ops.sh [gc ...]` builds it per GC (`-DDEFERRED` for GCs with the
 `deferred` capability, i.e. epoch's log calls) and prints ns/op, median of 5 per run, median over
 `ROUNDS` interleaved rounds (`N` operations per repetition, `OP=<name>` runs one shape only).
@@ -70,4 +70,4 @@ lru's RSS varies run to run (27-55 MiB on both sides). Everything except lru is 
   locals (needs a safety argument: a dead object is freed only at a later boundary).
 - **Collector trial deletion on live data.** Every pointer swap in the list makes live entries purple roots;
   detection then traces live nodes (detect ~150-185 ms on the collector thread) and back-pressure stalls
-  the mutator (~70-80 ms). Larger logs (`KX_GC_LOG_CAP`) do not help lru: it already runs at the maximum.
+  the mutator (~70-80 ms). Larger logs (`KX_GC_LOG_CAP` at the recorded revision; now `ZGC_LOG_CAP`) do not help lru: it already runs at the maximum.

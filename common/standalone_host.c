@@ -1,9 +1,9 @@
-/* Host stubs for symbols declared "provided by the runtime" in kxgc.h.
+/* Host stubs for symbols declared "provided by the runtime" in zgc.h.
  * Used only to compile/run the original C collectors and C benches/tests
  * standalone. This file is NOT part of the GC and does not modify any collector.
- * Clock matches ZKotlin runtime.c on macOS (clock_gettime_nsec_np CLOCK_UPTIME_RAW)
+ * Uses clock_gettime_nsec_np CLOCK_UPTIME_RAW on macOS
  * and uses CLOCK_MONOTONIC on Linux. Pause-percentile bookkeeping matches
- * runtime.c so KX_GC_STATS=1 output is comparable. */
+ * the historical reference host so ZGC_STATS=1 output is comparable. */
 #if defined(__APPLE__)
 #define _DARWIN_C_SOURCE 1
 #endif
@@ -13,7 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
-#include "kxgc.h"
+#include "zgc.h"
 
 int rt_rel_draining;
 _Thread_local int rt_trav_mode;
@@ -21,7 +21,7 @@ int rt_relo_owner;
 
 int64_t rt_nanos(void) {
 #if defined(__APPLE__)
-    /* Same clock as ZKotlin compiler/runtime/runtime.c. */
+    /* Monotonic uptime clock. */
     uint64_t nsec = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
     if (nsec == 0) abort();
     return (int64_t)nsec;
@@ -34,7 +34,7 @@ int64_t rt_nanos(void) {
 
 void rt_panic(const char *msg) {
     fflush(stdout);
-    fprintf(stderr, "Exception in thread \"main\" java.lang.IllegalStateException: %s\n", msg);
+    fprintf(stderr, "ZGC panic: %s\n", msg);
     exit(1);
 }
 
@@ -68,9 +68,9 @@ static double gc_pause_pct(double q) {
 __attribute__((destructor)) static void rt_exit_flush(void) {
     rt_gc_collect();
     fflush(stdout);
-    const char *e = getenv("KX_GC_STATS");
+    const char *e = getenv("ZGC_STATS");
     if (e && *e && *e != '0') {
-        KxGcStats st;
+        ZgcStats st;
         rt_gc_stats(&st);
         qsort(gc_pauses, gc_pauses_len, sizeof *gc_pauses, cmp_i64);
         fprintf(stderr, "gc-stats: gc=%s collections=%lld reclaimed=%lld pause_total=%.3f pause_max=%.3f pause_p50=%.3f pause_p99=%.3f\n",

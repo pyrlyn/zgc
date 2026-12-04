@@ -4,7 +4,7 @@
 //   node scripts/wasm/run.mjs zig-out/bin/gc-test-incremental.wasm
 //   bun  scripts/wasm/run.mjs zig-out/bin/gc-cycles-incremental.wasm 1000000 shared_1k
 //   deno run --allow-read --allow-env scripts/wasm/run.mjs zig-out/bin/gc-ops-incremental.wasm
-// KX_GC_* variables of the calling environment are passed through.
+// ZGC_* variables of the calling environment are passed through.
 import { readFile } from "node:fs/promises";
 import process from "node:process";
 import { runWasi } from "./wasi.mjs";
@@ -19,7 +19,7 @@ process.stdout.on("error", (e) => {
   if (e.code !== "EPIPE") throw e;
   process.exit(0);
 });
-const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith("KX_GC_")));
+const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith("ZGC_")));
 const name = file.split("/").pop().replace(/\.wasm$/, "");
 const code = await runWasi(await readFile(file), {
   args: [name, ...rest],

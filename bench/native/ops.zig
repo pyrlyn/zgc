@@ -1,13 +1,13 @@
 //! Native port of bench/ops/ops.c: per-operation mutator cost (ns/op).
 const std = @import("std");
 const gc = @import("collector");
-const kx = @import("kxgc");
+const abi = @import("zgc");
 const host = @import("host");
 const options = @import("bench_options");
 
 const Obj = extern struct {
     hdr: u64,
-    vt: *kx.VTab,
+    vt: *abi.VTab,
     prev: ?*Obj,
     next: ?*Obj,
     val: i64,
@@ -28,7 +28,7 @@ fn objFree(p: ?*anyopaque) callconv(.c) void {
     // `obj_free` → `rt_free_trace` → `slab_free`.
     gc.freeTrace(p, options.object_size);
 }
-fn objTrav(p: ?*anyopaque, f: ?kx.VisitFn) callconv(.c) void {
+fn objTrav(p: ?*anyopaque, f: ?abi.VisitFn) callconv(.c) void {
     const o: *Obj = @ptrCast(@alignCast(p));
     f.?(o.prev);
     f.?(o.next);
@@ -41,12 +41,12 @@ fn objRel(p: ?*anyopaque) callconv(.c) void {
     }
     const o: *Obj = @ptrCast(@alignCast(p orelse return));
     const c1 = o.hdr -% 1;
-    if (c1 & kx.CNT_MASK != 0) {
-        if (c1 & kx.BUF_BIT != 0) {
-            o.hdr = c1 | (@as(u64, 3) << kx.COLOR_SHIFT);
+    if (c1 & abi.CNT_MASK != 0) {
+        if (c1 & abi.BUF_BIT != 0) {
+            o.hdr = c1 | (@as(u64, 3) << abi.COLOR_SHIFT);
             return;
         }
-        o.hdr = c1 | (@as(u64, 3) << kx.COLOR_SHIFT);
+        o.hdr = c1 | (@as(u64, 3) << abi.COLOR_SHIFT);
         gc.rt_cc_possible_root(p);
         return;
     }
@@ -54,14 +54,14 @@ fn objRel(p: ?*anyopaque) callconv(.c) void {
     objRel(o.prev);
     objRel(o.next);
     objRelo(p);
-    if (o.hdr & kx.BUF_BIT != 0) {
-        o.hdr &= ~(@as(u64, 3) << kx.COLOR_SHIFT);
+    if (o.hdr & abi.BUF_BIT != 0) {
+        o.hdr &= ~(@as(u64, 3) << abi.COLOR_SHIFT);
         return;
     }
     objFree(p);
 }
 
-var vt: kx.VTab = .{ .rel = objRel, .trav = objTrav, .relo = objRelo, .freemem = objFree, .cyclic = @ptrFromInt(1) };
+var vt: abi.VTab = .{ .rel = objRel, .trav = objTrav, .relo = objRelo, .freemem = objFree, .cyclic = @ptrFromInt(1) };
 
 inline fn retain(p: ?*Obj) void {
     if (comptime gc.caps.deferred) {
@@ -236,7 +236,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
         }
         _ = std.c.printf("%s %s %.2f\n", gc.rt_gc_name(), op.name.ptr, median(&r));
     }
-    var st: kx.Stats = undefined;
+    var st: abi.Stats = undefined;
     gc.rt_gc_stats(&st);
     _ = std.c.printf("%s pause_ms %.1f\n", gc.rt_gc_name(), @as(f64, @floatFromInt(st.pause_ns_total)) / 1e6);
     _ = std.c.printf("%s pause_max_us %.1f\n", gc.rt_gc_name(), @as(f64, @floatFromInt(host.pausePercentileNs(1.0))) / 1e3);

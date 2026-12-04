@@ -42,7 +42,7 @@ version_args = []
 [[runtimes]]
 name = "c-epoch-t1"
 kind = "cli"
-command = ["../scripts/zbmk_invoke.py", "--env", "KX_GC_THREADS=1", "--", "../.tools/bench-bin/workloads.c-epoch-t1", "{args}"]
+command = ["../scripts/zbmk_invoke.py", "--env", "ZGC_THREADS=1", "--", "../.tools/bench-bin/workloads.c-epoch-t1", "{args}"]
 version_args = []
 
 [[runtimes]]

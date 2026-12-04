@@ -11,12 +11,12 @@
 //! The `ring_<L>` scenarios (`runRing`) measure the other bound: one garbage structure of L objects.
 const std = @import("std");
 const gc = @import("collector");
-const kx = @import("kxgc");
+const abi = @import("zgc");
 const host = @import("host");
 
 const Obj = extern struct {
     hdr: u64,
-    vt: *kx.VTab,
+    vt: *abi.VTab,
     prev: ?*Obj,
     next: ?*Obj,
     val: i64,
@@ -28,7 +28,7 @@ fn objFree(p: ?*anyopaque) callconv(.c) void {
     freed += 1;
     gc.freeTrace(p, @sizeOf(Obj));
 }
-fn objTrav(p: ?*anyopaque, f: ?kx.VisitFn) callconv(.c) void {
+fn objTrav(p: ?*anyopaque, f: ?abi.VisitFn) callconv(.c) void {
     const o: *Obj = @ptrCast(@alignCast(p));
     f.?(o.prev);
     f.?(o.next);
@@ -37,9 +37,9 @@ fn objRelo(_: ?*anyopaque) callconv(.c) void {}
 fn objRel(p: ?*anyopaque) callconv(.c) void {
     const o: *Obj = @ptrCast(@alignCast(p orelse return));
     const c1 = o.hdr -% 1;
-    if (c1 & kx.CNT_MASK != 0) {
-        o.hdr = c1 | (@as(u64, kx.PURPLE) << kx.COLOR_SHIFT);
-        if (c1 & kx.BUF_BIT != 0) return;
+    if (c1 & abi.CNT_MASK != 0) {
+        o.hdr = c1 | (@as(u64, abi.PURPLE) << abi.COLOR_SHIFT);
+        if (c1 & abi.BUF_BIT != 0) return;
         gc.rt_cc_possible_root(p);
         return;
     }
@@ -49,7 +49,7 @@ fn objRel(p: ?*anyopaque) callconv(.c) void {
     gc.rt_cc_dead(p);
 }
 
-var vt: kx.VTab = .{ .rel = objRel, .trav = objTrav, .relo = objRelo, .freemem = objFree, .cyclic = @ptrFromInt(1) };
+var vt: abi.VTab = .{ .rel = objRel, .trav = objTrav, .relo = objRelo, .freemem = objFree, .cyclic = @ptrFromInt(1) };
 
 fn newObj(v: i64) *Obj {
     const o: *Obj = @ptrCast(@alignCast(gc.allocTrace(@sizeOf(Obj)).?));
@@ -74,7 +74,7 @@ const scenarios = [_]Scenario{
 fn runRing(s: Scenario, n: usize) void {
     freed = 0;
     const rounds = @max(1, n / s.ring);
-    var before: kx.Stats = undefined;
+    var before: abi.Stats = undefined;
     gc.rt_gc_stats(&before);
     const t0 = host.rt_nanos();
     for (0..rounds) |_| {
@@ -93,7 +93,7 @@ fn runRing(s: Scenario, n: usize) void {
         } else gc.rt_gc_collect();
     }
     const t = host.rt_nanos() - t0;
-    var st: kx.Stats = undefined;
+    var st: abi.Stats = undefined;
     gc.rt_gc_stats(&st);
     const ok = freed == rounds * s.ring;
     _ = std.c.printf(
@@ -123,7 +123,7 @@ fn run(s: Scenario, n: usize) void {
         }
     }
     freed = 0;
-    var before: kx.Stats = undefined;
+    var before: abi.Stats = undefined;
     gc.rt_gc_stats(&before);
     var max_backlog: usize = 0;
     const t0 = host.rt_nanos();
@@ -143,7 +143,7 @@ fn run(s: Scenario, n: usize) void {
         if (comptime @hasDecl(gc, "debugRootsLen")) max_backlog = @max(max_backlog, gc.debugRootsLen());
     }
     const t_mut = host.rt_nanos() - t0;
-    var st: kx.Stats = undefined;
+    var st: abi.Stats = undefined;
     gc.rt_gc_stats(&st); // mutator phase only: the final drain is not a mutator pause
     const p99 = host.pausePercentileNs(0.99);
     gc.rt_gc_collect();

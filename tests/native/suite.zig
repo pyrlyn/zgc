@@ -1,13 +1,13 @@
-//! Native Zig regression suite: ports of archive/unit/gc_unit.c, tests/zig api_test,
+//! Native Zig regression suite: ports of archive/unit/gc_unit.c, historical integration API tests,
 //! archive/unit/traversal.c (perceus/incremental) and archive/incremental/one_pass.c.
 const std = @import("std");
 const gc = @import("collector");
-const kx = @import("kxgc");
+const abi = @import("zgc");
 const host = @import("host");
 
 const Obj = extern struct {
     hdr: u64,
-    vt: *kx.VTab,
+    vt: *abi.VTab,
     next: ?*Obj,
     val: i64,
 };
@@ -20,7 +20,7 @@ fn objFree(p: ?*anyopaque) callconv(.c) void {
     freed += 1;
     gc.rt_free_trace(p, @sizeOf(Obj));
 }
-fn objTrav(p: ?*anyopaque, f: ?kx.VisitFn) callconv(.c) void {
+fn objTrav(p: ?*anyopaque, f: ?abi.VisitFn) callconv(.c) void {
     f.?(@as(*Obj, @ptrCast(@alignCast(p))).next);
 }
 fn objRelo(_: ?*anyopaque) callconv(.c) void {
@@ -29,9 +29,9 @@ fn objRelo(_: ?*anyopaque) callconv(.c) void {
 fn objRel(p: ?*anyopaque) callconv(.c) void {
     const o: *Obj = @ptrCast(@alignCast(p orelse return));
     const c1 = o.hdr -% 1;
-    if (c1 & kx.CNT_MASK != 0) {
-        if (c1 & kx.BUF_BIT != 0) {
-            o.hdr = c1 | (@as(u64, 3) << kx.COLOR_SHIFT);
+    if (c1 & abi.CNT_MASK != 0) {
+        if (c1 & abi.BUF_BIT != 0) {
+            o.hdr = c1 | (@as(u64, 3) << abi.COLOR_SHIFT);
             return;
         }
         o.hdr = c1;
@@ -41,14 +41,14 @@ fn objRel(p: ?*anyopaque) callconv(.c) void {
     o.hdr = c1;
     objRel(o.next);
     objRelo(p);
-    if (o.hdr & kx.BUF_BIT != 0) {
-        o.hdr &= ~(@as(u64, 3) << kx.COLOR_SHIFT);
+    if (o.hdr & abi.BUF_BIT != 0) {
+        o.hdr &= ~(@as(u64, 3) << abi.COLOR_SHIFT);
         return;
     }
     objFree(p);
 }
 
-var vt: kx.VTab = .{ .rel = objRel, .trav = objTrav, .relo = objRelo, .freemem = objFree, .cyclic = @ptrFromInt(1) };
+var vt: abi.VTab = .{ .rel = objRel, .trav = objTrav, .relo = objRelo, .freemem = objFree, .cyclic = @ptrFromInt(1) };
 
 fn newObj(v: i64) *Obj {
     const o: *Obj = @ptrCast(@alignCast(gc.rt_alloc_trace(@sizeOf(Obj)).?));
@@ -56,7 +56,7 @@ fn newObj(v: i64) *Obj {
     return o;
 }
 fn countOf(o: *Obj) u64 {
-    return o.hdr & kx.CNT_MASK;
+    return o.hdr & abi.CNT_MASK;
 }
 fn check(cond: bool, what: []const u8) void {
     if (!cond) {
@@ -112,7 +112,7 @@ fn reachableCycle() void {
         objRel(b);
         var i: u32 = 0;
         while (i < 3) : (i += 1) gc.rt_gc_collect();
-        var st: kx.Stats = undefined;
+        var st: abi.Stats = undefined;
         gc.rt_gc_stats(&st);
         check(st.collections > 0, "cycle collection ran");
         if (gc.caps.precise) check(relo_calls >= 2 or freed >= 2, "cycle reclaimed");
@@ -145,13 +145,13 @@ fn noCollectWhileDraining() void {
         objs[i] = newObj(@intCast(i));
         objs[i].hdr += 1;
     }
-    var before: kx.Stats = undefined;
+    var before: abi.Stats = undefined;
     gc.rt_gc_stats(&before);
     host.rt_rel_draining = 1;
     i = 0;
     while (i < N) : (i += 1) objRel(objs[i]);
     host.rt_rel_draining = 0;
-    var during: kx.Stats = undefined;
+    var during: abi.Stats = undefined;
     gc.rt_gc_stats(&during);
     check(during.collections == before.collections, "no collection while rt_rel_draining");
     i = 0;
@@ -172,7 +172,7 @@ fn selfCycles() void {
         objRel(s);
     }
     gc.rt_gc_collect();
-    var st: kx.Stats = undefined;
+    var st: abi.Stats = undefined;
     gc.rt_gc_stats(&st);
     check(st.reclaimed >= 190000, "self cycles reclaimed");
 }
@@ -278,13 +278,13 @@ fn apiDeferred() void {
 // live payloads, unreachable cycles, and reuse across different size classes.
 const Sized = extern struct {
     hdr: u64,
-    vt: *kx.VTab,
+    vt: *abi.VTab,
     next: ?*Sized,
     bytes: usize,
     marker: u64,
 };
 var sized_freed: usize = 0;
-fn sizedTrav(p: ?*anyopaque, visit: ?kx.VisitFn) callconv(.c) void {
+fn sizedTrav(p: ?*anyopaque, visit: ?abi.VisitFn) callconv(.c) void {
     const s: *Sized = @ptrCast(@alignCast(p.?));
     visit.?(s.next);
 }
@@ -301,7 +301,7 @@ fn sizedFree(p: ?*anyopaque) callconv(.c) void {
     sized_freed += 1;
     gc.rt_free_trace(p, @intCast(size));
 }
-var sized_vt: kx.VTab = .{ .rel = null, .trav = sizedTrav, .relo = sizedRelo, .freemem = sizedFree, .cyclic = @ptrFromInt(1) };
+var sized_vt: abi.VTab = .{ .rel = null, .trav = sizedTrav, .relo = sizedRelo, .freemem = sizedFree, .cyclic = @ptrFromInt(1) };
 
 fn deferredSizes() void {
     if (!gc.caps.deferred) return;
@@ -341,7 +341,7 @@ fn deferredSizes() void {
 // through them and their cycle looks live for good.
 var cut_root: ?*Obj = null;
 var cut_armed: bool = false;
-fn cutTrav(p: ?*anyopaque, f: ?kx.VisitFn) callconv(.c) void {
+fn cutTrav(p: ?*anyopaque, f: ?abi.VisitFn) callconv(.c) void {
     const o: *Obj = @ptrCast(@alignCast(p));
     f.?(o.next);
     if (cut_armed and o == cut_root) {
@@ -349,7 +349,7 @@ fn cutTrav(p: ?*anyopaque, f: ?kx.VisitFn) callconv(.c) void {
         o.next = null;
     }
 }
-var cut_vt: kx.VTab = .{ .rel = objRel, .trav = cutTrav, .relo = objRelo, .freemem = objFree, .cyclic = @ptrFromInt(1) };
+var cut_vt: abi.VTab = .{ .rel = objRel, .trav = cutTrav, .relo = objRelo, .freemem = objFree, .cyclic = @ptrFromInt(1) };
 
 fn deferredLostEdge() void {
     if (comptime !gc.caps.deferred) return;
@@ -386,7 +386,7 @@ fn deferredLostEdge() void {
 const PACED = 20000;
 const Leaf = extern struct {
     hdr: u64,
-    vt: *kx.VTab,
+    vt: *abi.VTab,
 };
 var paced_keep: ?*Obj = null;
 var paced_seen: [PACED]u8 = @splat(0);
@@ -402,7 +402,7 @@ fn leafRel(p: ?*anyopaque) callconv(.c) void {
     }
     gc.rt_free(p, @sizeOf(Leaf));
 }
-var leaf_vt: kx.VTab = .{ .rel = leafRel, .trav = null, .relo = null, .freemem = null, .cyclic = null };
+var leaf_vt: abi.VTab = .{ .rel = leafRel, .trav = null, .relo = null, .freemem = null, .cyclic = null };
 fn pacedFree(p: ?*anyopaque) callconv(.c) void {
     const o: *Obj = @ptrCast(@alignCast(p));
     const i: usize = @intCast(o.val);
@@ -410,7 +410,7 @@ fn pacedFree(p: ?*anyopaque) callconv(.c) void {
     paced_freed += 1;
     gc.rt_free_trace(p, @sizeOf(Obj));
 }
-var paced_vt: kx.VTab = .{ .rel = objRel, .trav = objTrav, .relo = objRelo, .freemem = pacedFree, .cyclic = @ptrFromInt(1) };
+var paced_vt: abi.VTab = .{ .rel = objRel, .trav = objTrav, .relo = objRelo, .freemem = pacedFree, .cyclic = @ptrFromInt(1) };
 
 fn deferredPacedFree() void {
     if (comptime !gc.caps.deferred) return;
@@ -459,7 +459,7 @@ fn stressFree(p: ?*anyopaque) callconv(.c) void {
     stress_freed += 1;
     gc.rt_free_trace(p, @sizeOf(Obj));
 }
-var stress_vt: kx.VTab = .{ .rel = objRel, .trav = objTrav, .relo = objRelo, .freemem = stressFree, .cyclic = @ptrFromInt(1) };
+var stress_vt: abi.VTab = .{ .rel = objRel, .trav = objTrav, .relo = objRelo, .freemem = stressFree, .cyclic = @ptrFromInt(1) };
 
 fn stressNew() *Obj {
     const o = newObj(@intCast(stress_ids));
@@ -578,7 +578,7 @@ fn deferredStress(poll_steps: u32, major: bool, iters: usize) void {
 const FANOUT = 64;
 const Node = extern struct {
     hdr: u64,
-    vt: *kx.VTab,
+    vt: *abi.VTab,
     edges: [FANOUT]?*Node,
 };
 var node_freed: usize = 0;
@@ -594,13 +594,13 @@ fn nodeFree(p: ?*anyopaque) callconv(.c) void {
 fn nodeRelo(_: ?*anyopaque) callconv(.c) void {
     node_released += 1;
 }
-fn nodeTrav(p: ?*anyopaque, visit: ?kx.VisitFn) callconv(.c) void {
+fn nodeTrav(p: ?*anyopaque, visit: ?abi.VisitFn) callconv(.c) void {
     node_visits += 1;
     const n: *Node = @ptrCast(@alignCast(p));
     var i: usize = 0;
     while (i < FANOUT) : (i += 1) visit.?(n.edges[i]);
 }
-var node_vt: kx.VTab = .{ .rel = nodeRel, .trav = nodeTrav, .relo = nodeRelo, .freemem = nodeFree, .cyclic = @ptrFromInt(1) };
+var node_vt: abi.VTab = .{ .rel = nodeRel, .trav = nodeTrav, .relo = nodeRelo, .freemem = nodeFree, .cyclic = @ptrFromInt(1) };
 
 fn nodeNew() *Node {
     const n: *Node = @ptrCast(@alignCast(gc.rt_alloc_trace(@sizeOf(Node)).?));
@@ -693,17 +693,17 @@ fn rootBufferReuse() void {
 /// (NativeBackend.kt cyclicSlot): trial deletion reads the fields, perceus frees garbage without relo/freemem
 /// when the layout says relo releases nothing. Also covers the gray record (scanGray/collectGray) including a
 /// garbage -> live edge, and the fallback to root tracing when the gray set outgrows debugGrayRecordMax.
-const LNode = extern struct { hdr: u64, vt: *kx.VTab, a: ?*LNode, b: ?*LNode };
+const LNode = extern struct { hdr: u64, vt: *abi.VTab, a: ?*LNode, b: ?*LNode };
 const Layout = extern struct { n: u32, size: u32, relo: u32, offs: [2]u32 };
 var lnode_layout: Layout = .{ .n = 2, .size = @sizeOf(LNode), .relo = 0, .offs = .{ @offsetOf(LNode, "a"), @offsetOf(LNode, "b") } };
 var lnode_hooks: usize = 0;
-fn lnodeTrav(_: ?*anyopaque, _: ?kx.VisitFn) callconv(.c) void {
+fn lnodeTrav(_: ?*anyopaque, _: ?abi.VisitFn) callconv(.c) void {
     lnode_hooks += 1;
 }
 fn lnodeHook(_: ?*anyopaque) callconv(.c) void {
     lnode_hooks += 1;
 }
-var lnode_vt: kx.VTab = .{ .rel = null, .trav = lnodeTrav, .relo = lnodeHook, .freemem = lnodeHook, .cyclic = &lnode_layout };
+var lnode_vt: abi.VTab = .{ .rel = null, .trav = lnodeTrav, .relo = lnodeHook, .freemem = lnodeHook, .cyclic = &lnode_layout };
 fn lnodeNew() *LNode {
     const n: *LNode = @ptrCast(@alignCast(gc.rt_alloc_trace(@sizeOf(LNode)).?));
     n.* = .{ .hdr = 0, .vt = &lnode_vt, .a = null, .b = null };
@@ -719,7 +719,7 @@ fn lnodeRing(count: usize) []*LNode {
     return ring;
 }
 fn reclaimedSoFar() i64 {
-    var st: kx.Stats = undefined;
+    var st: abi.Stats = undefined;
     gc.rt_gc_stats(&st);
     return st.reclaimed;
 }
@@ -774,14 +774,14 @@ fn onePass() void {
     const RING = 20000;
     const ROOTS = 12000;
     const MAX_TRAV = 10 * RING;
-    const Two = extern struct { hdr: u64, vt: *kx.VTab, a: ?*@This(), b: ?*@This() };
+    const Two = extern struct { hdr: u64, vt: *abi.VTab, a: ?*@This(), b: ?*@This() };
     var trav_calls: i64 = 0;
     var local_freed: i64 = 0;
     const Trav = struct {
         var calls: *i64 = undefined;
         var fr: *i64 = undefined;
-        var vtab: kx.VTab = undefined;
-        fn trav(p: ?*anyopaque, f: ?kx.VisitFn) callconv(.c) void {
+        var vtab: abi.VTab = undefined;
+        fn trav(p: ?*anyopaque, f: ?abi.VisitFn) callconv(.c) void {
             calls.* += 1;
             const o: *Two = @ptrCast(@alignCast(p));
             f.?(o.a);
@@ -818,10 +818,10 @@ fn onePass() void {
         gc.rt_cc_possible_root(gobj);
     }
     gc.rt_gc_collect();
-    check(local_freed == ROOTS and (ring[0].hdr & kx.CNT_MASK) == 2 and trav_calls <= MAX_TRAV, "one_pass");
+    check(local_freed == ROOTS and (ring[0].hdr & abi.CNT_MASK) == 2 and trav_calls <= MAX_TRAV, "one_pass");
 }
 
-/// tests/incremental/slice_black.kt without zkotlinc: a root the collector found live leaves the
+/// Standalone slice-black regression: a root the collector found live leaves the
 /// buffer, so its release later frees it exactly once (left in the buffer with the color cleared, a
 /// step started mid-release would take it for dead and free it under the release). Run in steps of
 /// one object.
@@ -844,7 +844,7 @@ fn sliceBlackRoot() void {
     while (gc.rt_gc_idle_step(1_000_000) != 0) steps += 1;
     gc.debugSetStepUnits(0);
     check(steps > 4, "a cycle takes several one-object steps");
-    check(!gc.debugIsBuffered(r) and gc.debugColor(r) == kx.BLACK and countOf(r) == 1 and freed == 0, "live root restored, unbuffered");
+    check(!gc.debugIsBuffered(r) and gc.debugColor(r) == abi.BLACK and countOf(r) == 1 and freed == 0, "live root restored, unbuffered");
     check(gc.debugCycleBits(r) == 0 and gc.debugCycleBits(a) == 0 and gc.debugCycleBits(x) == 0, "cycle bits cleared");
     a.next = null;
     objRel(r);
@@ -862,7 +862,7 @@ fn sliceBlackRoot() void {
 // between fields and the root table without touching a count. A model of the root table says what
 // is reachable: nothing reachable may be freed, every count must equal the references the model
 // finds, and a full collection must leave exactly the reachable objects.
-const Tri = extern struct { hdr: u64, vt: *kx.VTab, e: [3]?*Tri, id: i64 };
+const Tri = extern struct { hdr: u64, vt: *abi.VTab, e: [3]?*Tri, id: i64 };
 const TRI_IDS = if (@hasDecl(gc, "debugSetStepUnits")) 1 << 20 else 0;
 const TRI_ROOTS = 96;
 var tri_obj: [TRI_IDS]?*Tri = @splat(null); // null once freed
@@ -887,7 +887,7 @@ fn triFree(p: ?*anyopaque) callconv(.c) void {
     o.e = @splat(@ptrFromInt(8));
     gc.rt_free_trace(p, @sizeOf(Tri));
 }
-fn triTrav(p: ?*anyopaque, f: ?kx.VisitFn) callconv(.c) void {
+fn triTrav(p: ?*anyopaque, f: ?abi.VisitFn) callconv(.c) void {
     const o: *Tri = @ptrCast(@alignCast(p));
     for (o.e) |c| f.?(c);
 }
@@ -895,20 +895,20 @@ fn triRelo(_: ?*anyopaque) callconv(.c) void {}
 fn triRel(p: ?*anyopaque) callconv(.c) void {
     const o: *Tri = @ptrCast(@alignCast(p orelse return));
     const c1 = o.hdr -% 1;
-    if (c1 & kx.CNT_MASK != 0) {
-        o.hdr = c1 | (@as(u64, 3) << kx.COLOR_SHIFT);
-        if (c1 & kx.BUF_BIT == 0) gc.rt_cc_possible_root(p);
+    if (c1 & abi.CNT_MASK != 0) {
+        o.hdr = c1 | (@as(u64, 3) << abi.COLOR_SHIFT);
+        if (c1 & abi.BUF_BIT == 0) gc.rt_cc_possible_root(p);
         return;
     }
     o.hdr = c1;
     for (o.e) |c| triRel(c);
-    if (o.hdr & kx.BUF_BIT != 0) {
-        o.hdr &= ~(@as(u64, 3) << kx.COLOR_SHIFT);
+    if (o.hdr & abi.BUF_BIT != 0) {
+        o.hdr &= ~(@as(u64, 3) << abi.COLOR_SHIFT);
         return;
     }
     triFree(p);
 }
-var tri_vt: kx.VTab = .{ .rel = triRel, .trav = triTrav, .relo = triRelo, .freemem = triFree, .cyclic = @ptrFromInt(1) };
+var tri_vt: abi.VTab = .{ .rel = triRel, .trav = triTrav, .relo = triRelo, .freemem = triFree, .cyclic = @ptrFromInt(1) };
 
 fn triNew() ?*Tri {
     if (tri_ids == TRI_IDS) return null;
@@ -1059,7 +1059,7 @@ fn steppedStress(units: usize, live_max: usize, iters: usize) void {
     check(tri_bad == bad0, "stepped stress: no object freed twice or while reachable");
     check(gc.debugHeldDead() == 0, "stepped stress: no freed memory kept after the last cycle");
     // The collector's own sets (root buffer, deferred roots: bitmap pages from the tracing region)
-    // are not program objects: --leak-check must not report them live (zkotlin tests/kt
+    // are not program objects: --leak-check must not report them live (consumer integration tests
     // cycles_collection_shared reported 192 objects live, cycles_map_overwrite 1).
     if (leak_live != leak0) std.debug.print("leak-check live delta {d}\n", .{leak_live - leak0});
     check(leak_live == leak0, "stepped stress: --leak-check counts nothing live once every object is freed");
@@ -1128,7 +1128,7 @@ fn generations() void {
     y.hdr += 1;
     triRel(y);
     check(gc.rt_gc_idle_step(1_000_000) == 1 and gc.debugIsBuffered(y) and gc.debugDeferredLen() == 1, "a root that reached an old object is deferred");
-    check(gc.debugColor(y) == kx.PURPLE and gc.debugCycleBits(y) == 0 and countOf(@ptrCast(y)) == 1, "deferred root colored as a buffered one");
+    check(gc.debugColor(y) == abi.PURPLE and gc.debugCycleBits(y) == 0 and countOf(@ptrCast(y)) == 1, "deferred root colored as a buffered one");
     o.e[0] = y; // takes the reference held here: y <-> o
     triRel(o);
     check(tri_live == live0 + 2, "garbage through an old object waits");
@@ -1253,7 +1253,7 @@ pub fn main() u8 {
             steppedStress(1000, 3000, 300_000);
         }
     }
-    var st: kx.Stats = undefined;
+    var st: abi.Stats = undefined;
     gc.rt_gc_stats(&st);
     if (!gc.caps.cycles) check(st.collections == 0 and st.reclaimed == 0 and st.pause_ns_total == 0, "rc stats zero");
     check(st.pause_ns_total >= st.pause_ns_max and st.pause_ns_max >= 0, "pause totals");

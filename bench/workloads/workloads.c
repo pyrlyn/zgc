@@ -1,6 +1,6 @@
-// C ports of the Kotlin GC micro benchmarks (bench/micro/*.kt) on the kxgc.h interface, in the code shape
+// C ports of the Kotlin GC micro benchmarks (original reference microbench fixtures) on the zgc.h interface, in the code shape
 // zkotlinc generates (as bench/ops/ops.c does), so every collector and Boehm can run them standalone with
-// artifacts/c-baseline/host/kx_runtime_host.c, without a ZKotlin checkout.
+// common/standalone_host.c, without a ZKotlin checkout.
 //   workloads <case>   case: alloc_throughput short_lived cyclic_garbage live_heap_churn big_live_churn
 //                            huge_live_churn wide_graph_churn
 // Prints "checksum=<s> nanos=<t>" like the Kotlin programs (t covers the same region as their t0..t1).
@@ -11,43 +11,43 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "kxgc.h"
+#include "zgc.h"
 
-typedef struct Obj { uint64_t hdr; KxVTab *vt; } Obj;
+typedef struct Obj { uint64_t hdr; ZgcVTab *vt; } Obj;
 
 /* ---- acyclic objects: RC region, inline counts (both code shapes) ---- */
-typedef struct P { uint64_t hdr; KxVTab *vt; int64_t x, y; } P;
-typedef struct H { uint64_t hdr; KxVTab *vt; P *p; } H;
-typedef struct T { uint64_t hdr; KxVTab *vt; struct T *l, *r; int64_t v; } T;
+typedef struct P { uint64_t hdr; ZgcVTab *vt; int64_t x, y; } P;
+typedef struct H { uint64_t hdr; ZgcVTab *vt; P *p; } H;
+typedef struct T { uint64_t hdr; ZgcVTab *vt; struct T *l, *r; int64_t v; } T;
 
 static void p_rel(void *o) { P *p = o; if (p && --p->hdr == 0) rt_free(p, sizeof(P)); }
 static void t_rel(void *o) {
     T *t = o;
     if (t && --t->hdr == 0) { t_rel(t->l); t_rel(t->r); rt_free(t, sizeof(T)); }
 }
-static void no_trav(void *p, kx_visit_fn f) { (void)p; (void)f; }
+static void no_trav(void *p, zgc_visit_fn f) { (void)p; (void)f; }
 static void no_relo(void *p) { (void)p; }
 static void p_free(void *p) { rt_free(p, sizeof(P)); }
 static void t_free(void *p) { rt_free(p, sizeof(T)); }
-static KxVTab p_vt = { p_rel, no_trav, no_relo, p_free, NULL };
-static KxVTab h_vt = { NULL, no_trav, no_relo, NULL, NULL };
-static KxVTab t_vt = { t_rel, no_trav, no_relo, t_free, NULL };
+static ZgcVTab p_vt = { p_rel, no_trav, no_relo, p_free, NULL };
+static ZgcVTab h_vt = { NULL, no_trav, no_relo, NULL, NULL };
+static ZgcVTab t_vt = { t_rel, no_trav, no_relo, t_free, NULL };
 
 /* ---- traced objects: N (1 ref), D (2 refs), W (4 refs) ---- */
-typedef struct N { uint64_t hdr; KxVTab *vt; int64_t id; struct N *next; } N;
-typedef struct D { uint64_t hdr; KxVTab *vt; int64_t id; struct D *prev, *next; } D;
-typedef struct W { uint64_t hdr; KxVTab *vt; int64_t id; struct W *a, *b, *c, *d; } W;
+typedef struct N { uint64_t hdr; ZgcVTab *vt; int64_t id; struct N *next; } N;
+typedef struct D { uint64_t hdr; ZgcVTab *vt; int64_t id; struct D *prev, *next; } D;
+typedef struct W { uint64_t hdr; ZgcVTab *vt; int64_t id; struct W *a, *b, *c, *d; } W;
 
-static void n_trav(void *p, kx_visit_fn f) { f(((N *)p)->next); }
-static void d_trav(void *p, kx_visit_fn f) { f(((D *)p)->prev); f(((D *)p)->next); }
-static void w_trav(void *p, kx_visit_fn f) { W *w = p; f(w->a); f(w->b); f(w->c); f(w->d); }
+static void n_trav(void *p, zgc_visit_fn f) { f(((N *)p)->next); }
+static void d_trav(void *p, zgc_visit_fn f) { f(((D *)p)->prev); f(((D *)p)->next); }
+static void w_trav(void *p, zgc_visit_fn f) { W *w = p; f(w->a); f(w->b); f(w->c); f(w->d); }
 static void n_free(void *p) { rt_free_trace(p, sizeof(N)); }
 static void d_free(void *p) { rt_free_trace(p, sizeof(D)); }
 static void w_free(void *p) { rt_free_trace(p, sizeof(W)); }
 static void tr_rel(void *p);
-static KxVTab n_vt = { tr_rel, n_trav, no_relo, n_free, (void *)1 };
-static KxVTab d_vt = { tr_rel, d_trav, no_relo, d_free, (void *)1 };
-static KxVTab w_vt = { tr_rel, w_trav, no_relo, w_free, (void *)1 };
+static ZgcVTab n_vt = { tr_rel, n_trav, no_relo, n_free, (void *)1 };
+static ZgcVTab d_vt = { tr_rel, d_trav, no_relo, d_free, (void *)1 };
+static ZgcVTab w_vt = { tr_rel, w_trav, no_relo, w_free, (void *)1 };
 
 #ifdef DEFERRED
 #define RETAIN(p) do { void *_r = (p); if (_r) rt_gc_log_inc(_r); } while (0)
@@ -60,12 +60,12 @@ static void tr_visit_rel(void *c) { tr_rel(c); }
 static void tr_rel(void *p) {
     if (!p) return;
     Obj *o = p; uint64_t c1 = o->hdr - 1;
-    if ((c1 & KX_CNT_MASK) != 0) {
-        if (c1 & KX_BUF_BIT) { o->hdr = c1 | (3ULL << KX_COLOR_SHIFT); return; }
-        o->hdr = c1 | (3ULL << KX_COLOR_SHIFT); rt_cc_possible_root(p); return;
+    if ((c1 & ZGC_CNT_MASK) != 0) {
+        if (c1 & ZGC_BUF_BIT) { o->hdr = c1 | (3ULL << ZGC_COLOR_SHIFT); return; }
+        o->hdr = c1 | (3ULL << ZGC_COLOR_SHIFT); rt_cc_possible_root(p); return;
     }
     o->hdr = c1; o->vt->trav(p, tr_visit_rel); o->vt->relo(p);
-    if (o->hdr & KX_BUF_BIT) { o->hdr &= ~(3ULL << KX_COLOR_SHIFT); return; }
+    if (o->hdr & ZGC_BUF_BIT) { o->hdr &= ~(3ULL << ZGC_COLOR_SHIFT); return; }
     o->vt->freemem(p);
 }
 #define RETAIN(p) do { Obj *_r = (Obj *)(p); if (_r) _r->hdr++; } while (0)

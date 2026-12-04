@@ -1,4 +1,4 @@
-// Original (pre-epoch default) ZKotlin memory manager (zkotlinc --gc=perceus; was --gc=default before epoch became the default): Perceus-style reference counting (fast paths
+// Synchronous cycle collector: Perceus-style reference counting (fast paths
 // inlined by the code generator) + a synchronous trial-deletion cycle collector (Bacon & Rajan 2001)
 // over the tracing region.
 //
@@ -21,7 +21,7 @@
 static PtrStack cc_roots;     /* buffered possible roots (each has the buffered bit set) */
 static int cc_running;        /* re-entrancy guard: releases during a collection must not start another */
 static int cc_force_major;    /* rt_gc_collect: every collection is a major one */
-static KxGcStats gc_stats;
+static ZgcStats gc_stats;
 
 /* Generations (trial_deletion.inc). A collection is minor unless a major one is due: it takes the roots
  * buffered since the last one and stops at old objects. Its old roots, and its live roots if it reached
@@ -191,4 +191,4 @@ void rt_gc_collect(void) {
     cc_force_major = 0;
 }
 const char *rt_gc_name(void) { return "perceus"; }
-void rt_gc_stats(KxGcStats *out) { *out = gc_stats; }
+void rt_gc_stats(ZgcStats *out) { *out = gc_stats; }

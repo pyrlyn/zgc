@@ -1,21 +1,21 @@
 //! Object header / vtable accessors and a growable pointer stack.
 //! Faithful port of `common/object.inc`.
 const std = @import("std");
-const kx = @import("kxgc");
+const abi = @import("zgc");
 const host = @import("host");
 
-pub const BLACK = kx.BLACK;
-pub const GRAY = kx.GRAY;
-pub const WHITE = kx.WHITE;
-pub const PURPLE = kx.PURPLE;
-pub const CNT_MASK = kx.CNT_MASK;
-pub const COLOR_SHIFT = kx.COLOR_SHIFT;
-pub const BUF_BIT = kx.BUF_BIT;
-pub const COLOR_MASK = kx.COLOR_MASK;
-pub const VTAB_OFFSET = kx.VTAB_OFFSET;
-pub const VTab = kx.VTab;
-pub const VisitFn = kx.VisitFn;
-pub const Stats = kx.Stats;
+pub const BLACK = abi.BLACK;
+pub const GRAY = abi.GRAY;
+pub const WHITE = abi.WHITE;
+pub const PURPLE = abi.PURPLE;
+pub const CNT_MASK = abi.CNT_MASK;
+pub const COLOR_SHIFT = abi.COLOR_SHIFT;
+pub const BUF_BIT = abi.BUF_BIT;
+pub const COLOR_MASK = abi.COLOR_MASK;
+pub const VTAB_OFFSET = abi.VTAB_OFFSET;
+pub const VTab = abi.VTab;
+pub const VisitFn = abi.VisitFn;
+pub const Stats = abi.Stats;
 
 pub inline fn header(obj: *anyopaque) *u64 {
     return @ptrCast(@alignCast(obj));

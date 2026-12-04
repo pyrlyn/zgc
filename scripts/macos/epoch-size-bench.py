@@ -54,7 +54,7 @@ def main():
             dest = snapshot / name
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(root / name, dest)
-    env = {k: v for k, v in os.environ.items() if not k.startswith('KX_GC_')}
+    env = {k: v for k, v in os.environ.items() if not k.startswith('ZGC_')}
     result = dict(baseline=sha, candidate_head=run('git', 'rev-parse', 'HEAD', cwd=root).strip(),
                   zig=run(zig, 'version').strip(), platform=platform.platform(),
                   n=args.n, live=args.live, rounds=args.rounds, samples=[], summary=[])

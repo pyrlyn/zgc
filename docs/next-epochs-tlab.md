@@ -22,7 +22,7 @@ Design sketch (Bacon et al., "Concurrent Cycle Collection in Reference Counted S
   the paper (Sigma test: a cycle's external count is zero; Delta test: none of its members was modified in
   the epochs since it was found) before freeing. A cycle that fails a test is re-examined next epoch.
 - **What must change outside compiler/gc:** the codegen emits the barrier call (`rt_gc_write_barrier(obj,
-  old)`, a new kxgc.h hook, no-op inline for `default`), and RC on traced objects becomes deferred
+  old)`, a new zgc.h hook, no-op inline for `default`), and RC on traced objects becomes deferred
   (counts in the header are only touched by the collector thread). Acyclic objects keep immediate RC.
 - **Freeing** happens on the collector thread: the tracing region allocator must be thread-safe
   (mimalloc is; the pool needs a per-thread free list or a return queue).
@@ -41,6 +41,6 @@ code (`lru`, `refpass`); needs pthreads in the runtime (no new dependency).
 thread a bump-pointer chunk per size class, so allocation is a pointer bump plus a limit check inlined in
 generated code, and frees go to a thread-local free list (or back to the owning chunk). The tracing region
 already uses size-class slabs (`common/regions.inc`); a TLAB version would make those slabs per-thread and
-expose an inline fast path through kxgc.h (`rt_alloc` / `rt_alloc_trace` as header-inline functions with
+expose an inline fast path through zgc.h (`rt_alloc` / `rt_alloc_trace` as header-inline functions with
 an out-of-line refill). Needed anyway once the epoch collector frees on another thread. Measure with
 `bench/gc/micro.sh` (`alloc_throughput`, `short_lived`) and nkbench `alloc`, `trees`, `cycles`.

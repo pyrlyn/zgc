@@ -1,4 +1,4 @@
-// Per-operation mutator cost of the GC interface (kxgc.h), as generated code issues it for a possibly cyclic
+// Per-operation mutator cost of the GC interface (zgc.h), as generated code issues it for a possibly cyclic
 // class. Isolates what the lru benchmark does per get(): retain/release of a live object, a reference store
 // with its barrier, allocate + drop, and an LRU move-to-front. Build/run: ./ops.sh (epoch perceus boehm).
 //   -DDEFERRED: epoch code shape (rt_gc_log_inc / rt_gc_log_dec / release store + rt_gc_write_barrier);
@@ -6,14 +6,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "kxgc.h"
+#include "zgc.h"
 
-typedef struct Obj { uint64_t hdr; KxVTab *vt; struct Obj *prev, *next; int64_t val; } Obj;
+typedef struct Obj { uint64_t hdr; ZgcVTab *vt; struct Obj *prev, *next; int64_t val; } Obj;
 static void obj_free(void *p) { rt_free_trace(p, sizeof(Obj)); }
-static void obj_trav(void *p, kx_visit_fn f) { f(((Obj *)p)->prev); f(((Obj *)p)->next); }
+static void obj_trav(void *p, zgc_visit_fn f) { f(((Obj *)p)->prev); f(((Obj *)p)->next); }
 static void obj_relo(void *p) { (void)p; }
 static void obj_rel(void *p);
-static KxVTab vt = { obj_rel, obj_trav, obj_relo, obj_free, (void *)1 };
+static ZgcVTab vt = { obj_rel, obj_trav, obj_relo, obj_free, (void *)1 };
 #ifdef DEFERRED
 #define RETAIN(p) rt_gc_log_inc(p)
 #define RELEASE(p) rt_gc_log_dec(p)
@@ -24,12 +24,12 @@ static void obj_rel(void *p) { rt_gc_log_dec(p); }
 static __attribute__((noinline)) void obj_rel(void *p) {
     if (!p) return;
     Obj *o = p; uint64_t c1 = o->hdr - 1;
-    if ((c1 & KX_CNT_MASK) != 0) {
-        if (c1 & KX_BUF_BIT) { o->hdr = c1 | (3ULL << KX_COLOR_SHIFT); return; }
-        o->hdr = c1 | (3ULL << KX_COLOR_SHIFT); rt_cc_possible_root(p); return;
+    if ((c1 & ZGC_CNT_MASK) != 0) {
+        if (c1 & ZGC_BUF_BIT) { o->hdr = c1 | (3ULL << ZGC_COLOR_SHIFT); return; }
+        o->hdr = c1 | (3ULL << ZGC_COLOR_SHIFT); rt_cc_possible_root(p); return;
     }
     o->hdr = c1; obj_rel(o->prev); obj_rel(o->next); obj_relo(p);
-    if (o->hdr & KX_BUF_BIT) { o->hdr &= ~(3ULL << KX_COLOR_SHIFT); return; }
+    if (o->hdr & ZGC_BUF_BIT) { o->hdr &= ~(3ULL << ZGC_COLOR_SHIFT); return; }
     obj_free(p);
 }
 #define RETAIN(p) do { Obj *_r = (p); if (_r) _r->hdr++; } while (0)
@@ -71,7 +71,7 @@ int main(int argc, char **argv) {
         qsort(r, 5, sizeof *r, cmp);
         printf("%s %s %.2f\n", rt_gc_name(), ops[k].name, r[2]);
     }
-    KxGcStats st; rt_gc_stats(&st);
+    ZgcStats st; rt_gc_stats(&st);
     printf("%s pause_ms %.1f\n", rt_gc_name(), st.pause_ns_total / 1e6);
     return 0;
 }

@@ -1,8 +1,8 @@
 //! compact: plain reference counting plus a small synchronous cycle collector (Bacon & Rajan trial deletion).
-//! Zig-only collector (no C original). ZKotlin uses it as the default for --target=js, where zkotlinc translates this
+//! Zig-only collector (no C original). A consumer can use it for single-threaded targets, including JavaScript translation of this
 //! file's bitcode to JavaScript together with every program, so its size counts as much as its speed.
 //!
-//! Same object header and compiler contract as perceus (kxgc.h): count in the low 32 bits, color in bits 32-33,
+//! Same object header and compiler contract as perceus (zgc.h): count in the low 32 bits, color in bits 32-33,
 //! buffered in bit 34. A buffered object whose count reaches zero is colored black by the generated code and left
 //! here; any other dead traced object is freed with rt_free_trace. Possible roots are traced objects only (the
 //! generated code and runtime.c never buffer an acyclic one, whose release would not check the buffered bit).
@@ -20,7 +20,7 @@
 //! (compiler/runtime/js/libc.c): no regions, no pools; natively from the shared region pools (`pooled`). No
 //! statistics, no clock, no environment, single-threaded.
 const builtin = @import("builtin");
-const kx = @import("kxgc");
+const abi = @import("zgc");
 const host = @import("host");
 const leak = @import("leakcheck");
 const regions = @import("common/regions.zig");
@@ -39,13 +39,13 @@ comptime {
     if (builtin.cpu.arch.endian() != .little) @compileError("compact reads the header word as two little-endian halves");
 }
 
-// High half of the header word: color in bits 0-1, buffered flag in bit 2 (kxgc.h bits 32-34).
+// High half of the header word: color in bits 0-1, buffered flag in bit 2 (zgc.h bits 32-34).
 const COLOR: u32 = 3;
-const BLACK: u32 = kx.BLACK;
-const GRAY: u32 = kx.GRAY;
-const WHITE: u32 = kx.WHITE;
-const PURPLE: u32 = kx.PURPLE;
-const BUF: u32 = @intCast(kx.BUF_BIT >> kx.COLOR_SHIFT);
+const BLACK: u32 = abi.BLACK;
+const GRAY: u32 = abi.GRAY;
+const WHITE: u32 = abi.WHITE;
+const PURPLE: u32 = abi.PURPLE;
+const BUF: u32 = @intCast(abi.BUF_BIT >> abi.COLOR_SHIFT);
 
 /// Roots buffered before a collection starts. An unproductive collection (it freed less than a quarter of what
 /// it traced, as when every root leads into one big live structure) doubles it, up to THRESHOLD_MAX. A pure one (at
@@ -75,10 +75,10 @@ inline fn flags(o: *anyopaque) *u32 {
     const w: [*]u32 = @ptrCast(@alignCast(o));
     return &w[1];
 }
-/// The vtable pointer follows the 8-byte header word (kx.VTAB_OFFSET), also where pointers are 4 bytes (wasm32).
-inline fn vtab(o: *anyopaque) *const kx.VTab {
+/// The vtable pointer follows the 8-byte header word (abi.VTAB_OFFSET), also where pointers are 4 bytes (wasm32).
+inline fn vtab(o: *anyopaque) *const abi.VTab {
     const b: [*]const u8 = @ptrCast(o);
-    const slot: *const *const kx.VTab = @ptrCast(@alignCast(b + kx.VTAB_OFFSET));
+    const slot: *const *const abi.VTab = @ptrCast(@alignCast(b + abi.VTAB_OFFSET));
     return slot.*;
 }
 inline fn isCyclic(o: *anyopaque) bool {
@@ -98,7 +98,7 @@ noinline fn push(o: *anyopaque) void {
     len += 1;
 }
 
-inline fn visitAll(o: *anyopaque, visit: kx.VisitFn) void {
+inline fn visitAll(o: *anyopaque, visit: abi.VisitFn) void {
     if (vtab(o).trav) |trav| trav(o, visit);
 }
 
@@ -178,7 +178,7 @@ noinline fn collect() void {
     }
     // CollectWhite: compact the garbage to [0, g) and queue its acyclic children at [s, end). Collections held by
     // garbage hand their elements over (RT_TRAV_RELEASE), so its relo frees only their memory.
-    host.rt_trav_mode = kx.TRAV_RELEASE;
+    host.rt_trav_mode = abi.TRAV_RELEASE;
     var g: u32 = 0;
     i = 0;
     while (i < s) : (i += 1) {
@@ -189,7 +189,7 @@ noinline fn collect() void {
             visitAll(o, collectChild);
         }
     }
-    host.rt_trav_mode = kx.TRAV_SCAN;
+    host.rt_trav_mode = abi.TRAV_SCAN;
     // Free the garbage, each object after its relo, then release the acyclic children. These releases never reach
     // garbage: no live object refers to it, and a collection reports a dying reference to its holder with a root
     // hint, a no-op at a count of zero, while a relo disowns every collection of its object before the object is
@@ -294,7 +294,7 @@ pub export fn rt_gc_name() [*:0]const u8 {
     return name;
 }
 /// No statistics are kept.
-pub export fn rt_gc_stats(out: *kx.Stats) void {
+pub export fn rt_gc_stats(out: *abi.Stats) void {
     out.* = .{};
 }
 

@@ -1,4 +1,4 @@
-//! Native Zig build for the zgc (kxgc) collectors.
+//! Native Zig build for the ZGC collectors.
 //! Requires official Zig 0.17.1 (https://ziglang.org/download/ dated 2026-11-02).
 //! Do not use 0.18.0-dev (master).
 //!
@@ -10,7 +10,7 @@
 //!   zig build test -Dplain-malloc    # malloc for the tracing region (and RC on wasm)
 //!   zig build bench                  # optimized ops benches (ReleaseFast; LTO on ELF/COFF only)
 //!   zig build gc-libs                # static libs for a consumer runtime (runtime_host; link with runtime.c)
-//!   zig build gc-bc                  # LLVM bitcode of those libs (ZKotlin --target=js)
+//!   zig build gc-bc                  # LLVM bitcode of those libs for WebAssembly translation
 const std = @import("std");
 
 const all_gcs = [_][]const u8{ "rc", "perceus", "incremental", "epoch", "compact" };
@@ -48,7 +48,7 @@ pub fn build(b: *std.Build) void {
     bench_options.addOption(usize, "object_size", b.option(usize, "bench-object-size", "Ops object bytes (minimum 40; default 40)") orelse 40);
     bench_options.addOption(usize, "live_count", b.option(usize, "bench-live", "Ops live objects (power of two; default 65536)") orelse 65536);
 
-    const kxgc = b.addModule("kxgc", .{ .root_source_file = b.path("src/kxgc.zig") });
+    const zgc = b.addModule("zgc", .{ .root_source_file = b.path("src/zgc.zig") });
     const host = b.addModule("host", .{
         .root_source_file = b.path("src/host.zig"),
         .target = target,
@@ -71,7 +71,7 @@ pub fn build(b: *std.Build) void {
             .optimize = optimize,
             .link_libc = true,
         });
-        mod.addImport("kxgc", kxgc);
+        mod.addImport("zgc", zgc);
         mod.addImport("host", host);
         mod.addImport("leakcheck", leakcheck);
         mod.addImport("host_options", host_options);
@@ -80,7 +80,7 @@ pub fn build(b: *std.Build) void {
     const test_step = b.step("test", "Run native Zig GC regression for selected collectors");
     const bench_step = b.step("bench", "Build and run native ops benches (ReleaseFast)");
     const libs_step = b.step("gc-libs", "Install static libs (runtime_host) for a consumer runtime");
-    const bc_step = b.step("gc-bc", "Install LLVM bitcode of the runtime_host libs (ZKotlin --target=js)");
+    const bc_step = b.step("gc-bc", "Install LLVM bitcode of the runtime_host libs for WebAssembly translation");
     const bench_opt: std.builtin.Optimize = if (optimize == .debug) .fast else optimize;
     // Zig 0.17.1: LLVM LTO needs LLD. The self-hosted Mach-O linker cannot do LLVM LTO
     // ("error: LTO requires using LLD"). Keep full LTO on ELF/COFF; keep ReleaseFast on Darwin.
@@ -100,14 +100,14 @@ pub fn build(b: *std.Build) void {
     // The gc-bc bitcode (--target=js) is ReleaseSmall: JS size matters there, and the collector's hot helpers are
     // `inline fn`, so it runs as fast as ReleaseFast.
     const bc_opt: std.builtin.Optimize = .small;
-    const kxgc_lib = b.createModule(.{ .root_source_file = b.path("src/kxgc.zig") });
+    const zgc_lib = b.createModule(.{ .root_source_file = b.path("src/zgc.zig") });
     const runtime_host_lib = b.createModule(.{
         .root_source_file = b.path("src/runtime_host.zig"),
         .target = target,
         .optimize = lib_opt,
         .link_libc = true,
     });
-    kxgc_lib.addImport("host_options", host_options);
+    zgc_lib.addImport("host_options", host_options);
     runtime_host_lib.addImport("host_options", host_options);
 
     // wasm32-wasi (Node/Bun/Deno/browser via scripts/wasm/run.mjs) is single-threaded: no pthreads,
@@ -146,7 +146,7 @@ pub fn build(b: *std.Build) void {
             .optimize = optimize,
             .link_libc = true,
             .imports = &.{
-                .{ .name = "kxgc", .module = kxgc },
+                .{ .name = "zgc", .module = zgc },
                 .{ .name = "host", .module = host },
                 .{ .name = "leakcheck", .module = leakcheck },
                 .{ .name = "host_options", .module = host_options },
@@ -174,7 +174,7 @@ pub fn build(b: *std.Build) void {
             }),
         });
         epoch_c_va.root_module.addCSourceFiles(.{
-            .files = &.{ "tests/native/epoch_c_address_space.c", "artifacts/c-baseline/host/kx_runtime_host.c" },
+            .files = &.{ "tests/native/epoch_c_address_space.c", "common/standalone_host.c" },
             .flags = &.{ "-std=gnu11", "-I." },
         });
         epoch_c_va.root_module.addIncludePath(b.path("."));
@@ -195,7 +195,7 @@ pub fn build(b: *std.Build) void {
             .optimize = optimize,
             .link_libc = true,
         });
-        coll.addImport("kxgc", kxgc);
+        coll.addImport("zgc", zgc);
         coll.addImport("host", host);
         coll.addImport("leakcheck", leakcheck);
         coll.addImport("host_options", host_options);
@@ -211,7 +211,7 @@ pub fn build(b: *std.Build) void {
                 .strip = if (strip_opt) |v| v else if (is_wasm and optimize != .debug) true else null,
                 .imports = &.{
                     .{ .name = "collector", .module = coll },
-                    .{ .name = "kxgc", .module = kxgc },
+                    .{ .name = "zgc", .module = zgc },
                     .{ .name = "host", .module = host },
                 },
             }),
@@ -229,7 +229,7 @@ pub fn build(b: *std.Build) void {
             .optimize = bench_opt,
             .link_libc = true,
         });
-        bcoll.addImport("kxgc", kxgc);
+        bcoll.addImport("zgc", zgc);
         bcoll.addImport("host", host_fast);
         bcoll.addImport("leakcheck", leakcheck);
         bcoll.addImport("host_options", host_options);
@@ -244,7 +244,7 @@ pub fn build(b: *std.Build) void {
                 .strip = if (strip_opt) |v| v else if (is_wasm) true else null,
                 .imports = &.{
                     .{ .name = "collector", .module = bcoll },
-                    .{ .name = "kxgc", .module = kxgc },
+                    .{ .name = "zgc", .module = zgc },
                     .{ .name = "host", .module = host_fast },
                 },
             }),
@@ -274,7 +274,7 @@ pub fn build(b: *std.Build) void {
                     .strip = if (strip_opt) |v| v else if (is_wasm) true else null,
                     .imports = &.{
                         .{ .name = "collector", .module = bcoll },
-                        .{ .name = "kxgc", .module = kxgc },
+                        .{ .name = "zgc", .module = zgc },
                         .{ .name = "host", .module = host_fast },
                     },
                 }),
@@ -291,7 +291,7 @@ pub fn build(b: *std.Build) void {
             .optimize = lib_opt,
             .link_libc = true,
         });
-        coll_rt.addImport("kxgc", kxgc_lib);
+        coll_rt.addImport("zgc", zgc_lib);
         coll_rt.addImport("host", runtime_host_lib);
         coll_rt.addImport("leakcheck", leakcheck);
         coll_rt.addImport("host_options", host_options);
@@ -308,14 +308,14 @@ pub fn build(b: *std.Build) void {
         b.getInstallStep().dependOn(&install_lib.step);
         if (first_lib == null) first_lib = lib;
 
-        // LLVM bitcode of the same library for zkotlinc --target=js (single-threaded collectors only).
+        // LLVM bitcode of the same library for single-threaded targets (single-threaded collectors only).
         const bc_mod = b.createModule(.{
             .root_source_file = b.path(b.fmt("src/{s}.zig", .{g})),
             .target = target,
             .optimize = bc_opt,
             .link_libc = true,
         });
-        bc_mod.addImport("kxgc", kxgc_lib);
+        bc_mod.addImport("zgc", zgc_lib);
         bc_mod.addImport("host", runtime_host_lib);
         bc_mod.addImport("leakcheck", leakcheck);
         bc_mod.addImport("host_options", host_options);
