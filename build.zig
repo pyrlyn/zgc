@@ -183,6 +183,26 @@ pub fn build(b: *std.Build) void {
         test_step.dependOn(&run_epoch_c_va.step);
     }
 
+    // The C incremental collector's deferred root membership classification.
+    if (!is_wasm and (only == null or std.mem.eql(u8, only.?, "incremental"))) {
+        const incremental_c_invariants = b.addExecutable(.{
+            .name = "gc-test-incremental-c-buffer-invariants",
+            .root_module = b.createModule(.{
+                .target = target,
+                .optimize = optimize,
+                .link_libc = true,
+            }),
+        });
+        incremental_c_invariants.root_module.addCSourceFiles(.{
+            .files = &.{ "tests/native/incremental_c_buffer_invariants.c", "common/standalone_host.c" },
+            .flags = &.{ "-std=gnu11", "-I." },
+        });
+        incremental_c_invariants.root_module.addIncludePath(b.path("."));
+        const run_incremental_c_invariants = b.addRunArtifact(incremental_c_invariants);
+        run_incremental_c_invariants.has_side_effects = true;
+        test_step.dependOn(&run_incremental_c_invariants.step);
+    }
+
     var first_lib: ?*std.Build.Step.Compile = null;
 
     for (all_gcs) |g| {
