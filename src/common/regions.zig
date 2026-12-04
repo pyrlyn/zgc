@@ -2,7 +2,7 @@
 //! C bump-allocates every size class from one shared 64 KiB slab and reuses a freed block only for its
 //! own class, so memory freed by one class never serves another. Here each 16 KiB page holds a single
 //! class, and a page whose blocks are all free goes back to a stock that every class takes pages from:
-//! compaction without moving objects (kxgc.h visitors receive child values, not field addresses, and
+//! compaction without moving objects (zgc.h visitors receive child values, not field addresses, and
 //! generated code holds raw pointers, so an object can never be relocated).
 //! Allocation and free stay C's: a free-list pop or a bump, and a push onto the class's free list.
 //! Pages are counted only when the stock runs dry, by walking the free lists (`Pages`).
@@ -24,7 +24,7 @@ extern "c" fn fdopen(fd: c_int, mode: [*:0]const u8) ?*c_std.FILE;
 fn errStream() ?*c_std.FILE {
     return fdopen(2, "w");
 }
-const kx = @import("kxgc");
+const abi = @import("zgc");
 const host = @import("host");
 const leak = @import("leakcheck");
 const options = @import("host_options");
@@ -254,8 +254,7 @@ const Pages = struct {
                     const a = @intFromPtr(b);
                     const ahead = a +% (a -% last) *% WALK_PREFETCH_BLOCKS;
                     last = a;
-                    // Not on wasm: wasm has no prefetch, and ZKotlin's JS backend (--target=js
-                    // translates the wasm32 bitcode) rejects @llvm.prefetch.
+                    // Not on wasm: wasm has no prefetch, and bitcode translators may reject @llvm.prefetch.
                     if (comptime !is_wasm) {
                         if (ahead != 0) @prefetch(@as([*]const u8, @ptrFromInt(ahead)), .{ .rw = .read });
                     }

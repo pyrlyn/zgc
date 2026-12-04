@@ -8,20 +8,20 @@ Frozen C collector SHA: `21f34a960f8b56d1dcdf1ab55b8e5e14e4e8ff31`.
 ## Layout
 
 ```
-src/kxgc.zig                 KXGC_API_VERSION 1 types / ABI
+src/zgc.zig                 ZGC_API_VERSION 1 types / ABI
 src/host.zig                 standalone runtime symbols (clock, panic, pause accounting)
 src/runtime_host.zig         consumer adapter; runtime callbacks stay in the consumer's runtime.c
 src/lib/host_util.zig        shared allocator / environment / RSS helpers for both hosts
 src/compact.zig              Zig-only collector (no C original; ZKotlin --target=js default)
 tests/native/compact.zig     compact's own regression (it keeps no statistics)
 
-Build options used by ZKotlin and other consumers, default off: `-Dleakcheck` (region tags,
+Build options used by consumers, default off: `-Dleakcheck` (region tags,
 counters, traversal validation, `rt_leak_obj`), `-Dpool` (pool the RC region natively), and
 `-Dplain-malloc` (malloc for the tracing region, and for the RC region on wasm). Trial deletion
 can read class layouts from the vtable `cyclic` slot (a pointer to `{ u32 n, size, relo; u32 offsets[n] }`,
 or the plain marker `(void *)1`) and optionally walk a recorded gray set (`scanGray` / `collectGray`,
 capped natively by `GRAY_RECORD_MAX`). `zig build gc-libs` installs static `libgc-<name>.a` linked
-with `runtime_host`; `zig build gc-bc` installs LLVM bitcode for `--target=js`. `KXGC_API_VERSION`
+with `runtime_host`; `zig build gc-bc` installs LLVM bitcode for `--target=js`. `ZGC_API_VERSION`
 remains 1: the layout in the `cyclic` slot is an additive convention, not a signature change.
 
 `host.zig` and `runtime_host.zig` must not be linked into the same executable. Both use
@@ -42,7 +42,7 @@ artifacts/macos-local/       local Mac destination + runner-reported C medians
 ```
 
 Original C files stay as the immutable reference. They are not compiled by
-`build.zig`. The Zig collectors export the same `kxgc.h` functions.
+`build.zig`. The Zig collectors export the same `zgc.h` functions.
 
 ## Build / test / bench
 
@@ -79,7 +79,7 @@ Paired Mac numbers for SHA `31bdbcf` live on the runner at
 
 | Piece | Status |
 |---|---|
-| `kxgc.h` types / C ABI exports | yes |
+| `zgc.h` types / C ABI exports | yes |
 | `common/object.inc` | yes |
 | `common/regions.inc` (non-`RT_LEAKCHECK` path) | yes, with another pool (see below) |
 | `common/trial_deletion.inc` | yes |
@@ -87,9 +87,9 @@ Paired Mac numbers for SHA `31bdbcf` live on the runner at
 | `perceus/gc.c` | yes |
 | `incremental/gc.c` | its interface and tests; the collector is another algorithm (see below) |
 | `epoch/gc.c` logs, CRC TD, Sigma/Delta, generations, drain | yes |
-| epoch slab-release allocator (default on, `KX_GC_SLAB_RELEASE=0` restores bump/free-list) | yes (serial) |
+| epoch slab-release allocator (default on, `ZGC_SLAB_RELEASE=0` restores bump/free-list) | yes (serial) |
 | `tests/archive/unit/gc_unit.c` | yes (native) |
-| `tests/zig/src/unit/api_test.zig` | yes (native) |
+| Historical C-via-Zig API tests (now maintained in ZKotlin) | yes (native) |
 | `tests/archive/unit/traversal.c` | yes (perceus / incremental) |
 | `tests/archive/incremental/one_pass.c` | yes |
 | `tests/incremental/slice_black.kt` scenario | yes (hand-built graph in `suite.zig`, stepped one object at a time) |
@@ -99,12 +99,11 @@ Paired Mac numbers for SHA `31bdbcf` live on the runner at
 
 | Piece | Why it stays |
 |---|---|
-| `tests/kt/*.kt`, `tests/epoch/*.kt`, `tests/incremental/*.kt` | Need `zkotlinc` + the ZKotlin runtime. Not in this repo. |
-| `bench/micro.sh`, `bench/compare.sh`, `bench/zig` | Need `zkotlinc` / `nkbench.sh`. Kotlin harnesses, not collectors. |
+| Kotlin program fixtures | Maintained in [ZKotlin](https://github.com/pyrlyn/zkotlin/tree/main/native/gc/c/tests). |
+| Kotlin compiler benchmark harnesses | Maintained in [ZKotlin](https://github.com/pyrlyn/zkotlin/tree/main/native/gc/c/bench). |
 | `bench/third_party/boehm` | Third-party C (bdwgc). Benchmark-only. |
-| `tests/zig/*` existing harness | Still links **C** collectors. Historical C-via-Zig suite. |
-| `tests/zig/mutation` | Mutates C source. |
-| epoch parallel MarkGray/Scan, incremental major, side-minor, early validation | C pause/RSS paths. Not claimed equivalent. Serial collector thread = `KX_GC_THREADS=1`. |
+| Historical C-via-Zig compiler integration and mutation harness | Maintained in ZKotlin. |
+| epoch parallel MarkGray/Scan, incremental major, side-minor, early validation | C pause/RSS paths. Not claimed equivalent. Serial collector thread = `ZGC_THREADS=1`. |
 | `RT_LEAKCHECK` / ASan region tags | Compiler-driven. |
 | ZKotlin `runtime.c` | Lives in [pyrlyn/zkotlin](https://github.com/pyrlyn/zkotlin). Host stub matches its clock on macOS. |
 
@@ -122,7 +121,7 @@ of a million live objects was a pause of 170-340 ms, whatever the budget. The po
   (`scan`). The program runs between any two objects of that work and sees its own counts.
 - **One atomic check.** What is left are candidates. `collect` takes them in batches of up to 256
   seeds and the candidates they reach, and checks each batch in one piece: every member has
-  exactly as many references as the members hold to it. Nothing in `kxgc.h` tells the collector
+  exactly as many references as the members hold to it. Nothing in `zgc.h` tells the collector
   that the program moved a reference, so this check cannot be spread over steps, and it is the
   only thing soundness rests on: `mark` and `scan` only choose the candidates. A member that
   fails stays, and so does all it reaches. What passes is garbage the program cannot reach any
@@ -146,20 +145,20 @@ of a million live objects was a pause of 170-340 ms, whatever the budget. The po
   the same idea, within the classic passes that do modify the counts: `docs/architecture.md` §5,
   "Generations".
 - **Dead deferred roots.** A buffered object whose count reaches zero is left to the collector
-  (`kxgc.h`). In the deferred set it would wait for a major cycle, so the set is gone through
+  (`zgc.h`). In the deferred set it would wait for a major cycle, so the set is gone through
   when the pool has grown by 32 bytes per deferred root (256 KiB at least): one header read per
   32 bytes allocated at most.
 - **Held objects.** An object the cycle has reached is held: `rt_free_trace` keeps its memory
   until the cycle lets go of it, so the collector's sets never name freed memory. `BUF` stays
-  what `kxgc.h` says, "in the root buffer": a held object the program decrements is buffered
+  what `zgc.h` says, "in the root buffer": a held object the program decrements is buffered
   again, for the next cycle.
 - **Bitmaps.** The root buffer and the two sets of a cycle are bitmaps, one bit per 8 bytes of
   the 16 KiB pages they cover (1.6% of the objects' memory at most), not 8 bytes per object.
   Their pages come from the tracing region through `regions.metaAllocTrace`: collector metadata,
   not program objects, so `--leak-check` (`rt_leak_obj`) does not count them. A set keeps its
   pages while empty, so counting them reported objects live at exit
-  (`tests/kt/cycles_collection_shared`, `cycles_map_overwrite`).
-- **Pacing.** A step runs for `KX_GC_BUDGET_US` (500 µs) once `threshold` roots are buffered,
+  (consumer integration scenarios involving shared or overwritten references).
+- **Pacing.** A step runs for `ZGC_BUDGET_US` (500 µs) once `threshold` roots are buffered,
   then every 64 new roots while the cycle is unfinished. The program gets at least as long as the
   step took; less as the buffer fills, and nothing from one threshold on, so garbage cannot be
   buffered faster than it is collected. The clock is read once per 256 objects.
@@ -168,7 +167,7 @@ of a million live objects was a pause of 170-340 ms, whatever the budget. The po
   collectors now do too. Going back to the minimum after any productive cycle made the threshold
   oscillate (10k, 20k, 40k, 10k). It starts at 2 500 and goes below 10 000 only after a pure cycle
   (at most 1/8 of what it traced live), as in perceus (docs/architecture.md, adaptive threshold).
-- **`rt_gc_idle_step(budget_us)`** is not in `kxgc.h`. It runs one step with the caller's budget
+- **`rt_gc_idle_step(budget_us)`** is not in `zgc.h`. It runs one step with the caller's budget
   (e.g. JS `requestIdleCallback`) and returns the roots still buffered, deferred ones included:
   idle time is when a major cycle costs the program nothing. A cycle only advances when roots
   arrive, the program frees a held object or the pool grows; an idle program finishes it this
@@ -256,7 +255,7 @@ Known limits:
 - **One garbage structure is checked in one piece**, about 5 ns per object natively and 11 in
   wasm (it was 11 and 25 with the freeing in the same piece): a step is the budget plus that, so
   a garbage ring of 100k objects that dies at once is a step of 0.6-0.7 ms natively and one of a
-  million 5.6 ms. Bounding it needs a write barrier, which `kxgc.h` gives only to `epoch`.
+  million 5.6 ms. Bounding it needs a write barrier, which `zgc.h` gives only to `epoch`.
 - **Old garbage waits for a major cycle**: until a quarter as many roots are deferred as the
   last major cycle traversed objects, or the pool has grown by half (1 MiB at least). The pool
   is the traced objects (and the acyclic ones in wasm): memory that old garbage holds outside
@@ -278,14 +277,14 @@ Known limits:
 
 What differs from `epoch/gc.c` on the mutator side, and what the port had lost.
 
-- **Target pause.** `KX_GC_TARGET_PAUSE_US` defaults to 1000 here (C: 3000), and
-  `KX_GC_FREE_BUDGET_US` to a quarter of it, at least 100 µs.
+- **Target pause.** `ZGC_TARGET_PAUSE_US` defaults to 1000 here (C: 3000), and
+  `ZGC_FREE_BUDGET_US` to a quarter of it, at least 100 µs.
 - **Freeing budget.** The port had dropped the budget of C's `process_returns`: one boundary freed
   everything the collector had returned. It is back: a boundary frees returned objects, a chunk
   of 254 at a time, until a quarter of the target pause has passed since it began (half, before:
   with the wait below a boundary came to 0.6-1.0 ms); allocations free the rest, 2 to 16 per
   call. A boundary that spent its time waiting still frees for 100 µs.
-- **Back-pressure wait.** C waits until the queue is no longer than `KX_GC_MAX_QUEUED`, however
+- **Back-pressure wait.** C waits until the queue is no longer than `ZGC_MAX_QUEUED`, however
   long the collector takes. Here the wait ends after 2/5 of the target pause; the mutator goes on
   with a longer queue and meets the same wait at its next boundary, which throttles it to one log
   per wait. Past 524288 queued entries (64 full logs, 4 MiB: what the adaptive queue may hold
@@ -356,7 +355,7 @@ What differs from `epoch/gc.c` on the mutator side, and what the port had lost.
 - **Returns during `rt_gc_collect`.** The mutator frees the objects a full cycle returns while
   that cycle still runs (`publishReturns` wakes it), not all of them after it.
 - `rt_gc_root_hint(null)` logs nothing (C logs a null entry, which the collector dereferences);
-  `KX_GC_LOG_CAP` <= 0 is ignored, as in C.
+  `ZGC_LOG_CAP` <= 0 is ignored, as in C.
 
 Not changed, and different from C: `c_traversed` counts objects MarkGray popped, C counts edges
 it followed; the adaptive thresholds were tuned with the port's count.
@@ -402,7 +401,7 @@ class from one shared 64 KiB slab and reuses a freed block only for its own clas
 by one class never serves another: a program that frees many 40-byte objects and then allocates
 64-byte ones keeps both peaks.
 
-Compaction here does not move objects. `kxgc.h` visitors receive child values, not field
+Compaction here does not move objects. `zgc.h` visitors receive child values, not field
 addresses, and generated code holds raw pointers, so an object can never be relocated. Instead:
 
 - **Single-class pages.** Each 16 KiB page holds blocks of one class after a 32-byte header, and
@@ -516,7 +515,7 @@ node scripts/wasm/run.mjs zig-out-wasm/bin/gc-cycles-incremental.wasm 1000000 sh
 - **Supported collectors.** `epoch` is not built for wasm because it needs threads.
 - **WASI host.** `scripts/wasm/wasi.mjs` is a dependency-free WASI preview1 host (args, environ,
   clocks, stdout/stderr, random). It runs in Node, Bun, Deno and browsers. `run.mjs` passes
-  `KX_GC_*` variables through to the program.
+  `ZGC_*` variables through to the program.
 - **Clock.** `rt_nanos` calls WASI `clock_time_get(MONOTONIC)` directly. In wasi-libc,
   `CLOCK_MONOTONIC` is a pointer, so `clock_gettime(.MONOTONIC)` through `std.c` read another
   clock with 1 ms resolution under JS hosts, and the incremental budget could not be measured.

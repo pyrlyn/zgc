@@ -17,19 +17,19 @@ Measured 2026-12-02, 18:55–19:12 EET, on `main` at `bcf60e5` plus the harness 
 | C compiler | Ubuntu clang 21.1.8: `-O3 -flto -fuse-ld=lld`, with the collector compiled together with the program, as `zkotlinc` does |
 | Zig | 0.17.1 (official tarball). `zig build gc-libs` (ReleaseFast static libs, no LTO), linked into the same C drivers with `clang -O3` |
 | Boehm | bdwgc 8.2.12 (the version `bench/third_party/boehm/mise.toml` pins), built from the release tarball with clang `-O2` and default `configure` (POSIX threads) |
-| Runtime | `artifacts/c-baseline/host/kx_runtime_host.c` (clock, panic, pause percentiles, exit collection) |
+| Runtime | `artifacts/c-baseline/host/kx_runtime_host.c` at the recorded benchmark revision (clock, panic, pause percentiles, exit collection) |
 
 The VM keeps the runs away from host noise. Its 2 vCPUs and 4 GiB match the zjit benchmarks run on the same VM.
 
 ## Method
 
 - **Workloads** ([`bench/workloads/workloads.c`](../../../bench/workloads/workloads.c)) are C ports of
-  `bench/micro/*.kt`. The sizes match. They use the `kxgc.h` code shape that `zkotlinc` generates,
+  Kotlin reference workload fixtures (now in the ZKotlin consumer checkout). The sizes match. They use the object/ownership contract (then `kxgc.h`, now `zgc.h`) that `zkotlinc` generates,
   the way `bench/ops/ops.c` does: inline RC, or the deferred-RC log calls for `epoch`. Classes follow
   `NativeBackend.cyclic`: P, H and T are acyclic; N, D and W are possibly cyclic.
   `wide_graph_churn` is ported but was not run here, because of its time and memory on 4 GiB.
 - **Runs** ([`run.py`](../../../bench/workloads/run.py)): one warm-up, then 5 timed runs per (case,
-  configuration), interleaved over configurations, with `KX_GC_STATS=1`. Each value is the median of
+  configuration), interleaved over configurations, with `KX_GC_STATS=1` at the recorded revision (now `ZGC_STATS=1`). Each value is the median of
   the 5 runs.
   - **time**: the program's own `nanos=`, covering the same region as the Kotlin `t0..t1`.
   - **Malloc/s**: objects allocated divided by time.
@@ -40,7 +40,7 @@ The VM keeps the runs away from host noise. Its 2 vCPUs and 4 GiB match the zjit
   latency (allocate and drop one object). `rc_pair`, `field_store` and `lru_move` are mutator costs.
 - **Configurations** (every collector and mode found in the code):
   - C reference: `c-perceus`, `c-incremental`, `c-rc`, `c-epoch` and `c-epoch-t1`
-    (`KX_GC_THREADS=1`). The two `c-epoch` builds do not run here; see Caveats.
+    (`KX_GC_THREADS=1` at the recorded revision; now `ZGC_THREADS=1`). The two `c-epoch` builds do not run here; see Caveats.
   - Zig port: `zig-{rc,perceus,incremental,epoch,compact}` in three modes: default, `-pool` (`-Dpool`)
     and `-plain-malloc` (`-Dplain-malloc`).
   - Baseline: `c-boehm` (`bench/third_party/boehm`).

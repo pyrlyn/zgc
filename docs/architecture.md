@@ -1,43 +1,43 @@
 # zgc memory management: architecture
 
-This document explains how memory is managed in programs compiled by the ZKotlin compiler
-(`zkotlinc`). For the list of implementations and how to select one, see [`../README.md`](../README.md).
+This document explains the portable ZGC object, ownership and collection protocol.
+For the implementations and build options, see [the README](../README.md).
 
 ## 1. Layers
 
 ```
-generated code (NativeBackend.kt)   inlined retain/release fast paths, Perceus drop/reuse, stack allocation
-        |  calls only kxgc.h
-runtime (compiler/runtime/runtime.c) strings, ArrayList, HashMap, arrays, exceptions, exit hook
-        |  calls only kxgc.h
-memory manager (compiler/gc/<name>/gc.c)   allocation regions, slow paths, cycle collection, statistics
+generated or native code    inlined retain/release, drop/reuse, optional stack allocation
+        |  calls zgc.h
+consumer runtime            host callbacks, reference-bearing storage, exit hooks
+        |  calls zgc.h
+collector (<name>/gc.c or src/<name>.zig)  allocation regions, slow paths, collection, statistics
 ```
 
-The driver compiles the runtime, the selected `gc.c` and the program in one `clang -O3 -flto`
-invocation, so slow paths can be inlined across the boundary and the abstraction costs nothing.
+A C consumer can compile the runtime, chosen collector and program together with
+LTO to enable inlining across this interface.
 
 ## 2. Object layout
 
-Every heap object of a Kotlin class starts with two words:
+Every heap object following this contract starts with two words:
 
 | word | contents |
 |---|---|
 | 0 | header (below) |
-| 1 | pointer to the class vtable (`KxVTab` prefix, then interface method slots) |
+| 1 | pointer to the class vtable (`ZgcVTab` prefix, then interface method slots) |
 | 2.. | fields |
 
 Header word:
 
 | bits | meaning | owner |
 |---|---|---|
-| 0-31 | reference count (`KX_CNT_MASK`) | generated code (and the collector during trial deletion) |
-| 32-33 | color (`KX_COLOR_SHIFT`): BLACK 0, GRAY 1, WHITE 2, PURPLE 3 | collector; generated code sets PURPLE / BLACK |
-| 34 | buffered (`KX_BUF_BIT`): the object is in the root buffer | implementation only |
+| 0-31 | reference count (`ZGC_CNT_MASK`) | generated code (and the collector during trial deletion) |
+| 32-33 | color (`ZGC_COLOR_SHIFT`): BLACK 0, GRAY 1, WHITE 2, PURPLE 3 | collector; generated code sets PURPLE / BLACK |
+| 34 | buffered (`ZGC_BUF_BIT`): the object is in the root buffer | implementation only |
 | 35-63 | owned by the collector; generated code keeps them (perceus: 35 old, 36 lost; epoch and the Zig incremental use their own) | implementation only |
 
 Color and buffered bits are meaningful only for *traced* objects (possibly cyclic classes).
 
-`KxVTab` (all implementations rely on it):
+`ZgcVTab` (all implementations rely on it):
 
 | slot | meaning |
 |---|---|
@@ -206,7 +206,7 @@ batches, so a step does not grow with the live graph. See `docs/zig-port.md`, "i
 trial deletion".
 
 `incremental` processes the root buffer in slices of 64 roots; trial deletion is correct for any subset
-of candidate roots. After each slice it checks the time budget (`KX_GC_BUDGET_US`, default 500 us). Left
+of candidate roots. After each slice it checks the time budget (`ZGC_BUDGET_US`, default 500 us). Left
 over roots stay buffered and the next step starts after 2000 new roots, except live ones an earlier slice
 already scanned black: those leave the buffer, because BLACK in the buffer must keep meaning dead. A garbage
 object that is a root of a later slice is released but left BLACK with count 0 (like `rt_cc_dead`); its own slice frees it. If the
@@ -264,8 +264,8 @@ reference counted on the mutator, but the collector traverses them, so cycles th
 Epoch boundary (log full: adaptive size, at most 32768 entries in C and 8192 in Zig; a log that made 1024
 traced allocations ends at its next entry, so allocation-heavy logs do not hold back more dead cells than
 the queue needs): the mutator hands the log over (one mutex round-trip) and frees
-dead objects returned by the collector under `KX_GC_FREE_BUDGET_US` (default half the target pause, 1.5 ms); allocation also frees
-two returned objects per call. If the collector is more than `KX_GC_MAX_QUEUED` logs behind (adaptive 2-16
+dead objects returned by the collector under `ZGC_FREE_BUDGET_US` (default half the target pause, 1.5 ms); allocation also frees
+two returned objects per call. If the collector is more than `ZGC_MAX_QUEUED` logs behind (adaptive 2-16
 by default, starting at 4; 256 KiB each), the boundary waits (back-pressure); that wait is counted as a pause.
 The Zig port (`src/epoch.zig`) targets a 1 ms pause, frees for a quarter of it and waits for at most 2/5 of it,
 and its collector applies queued logs in the middle of a detection or a cascade (8192-entry logs, 64 KiB):
@@ -295,7 +295,7 @@ waiting there can be recolored by another root's trace, and is detected from any
 
 Trial deletion counts in the CRC field (header bits 40-63) the references coming from traversed objects
 and compares it with the real count, so real counts are never disturbed. MarkGray and Scan run in parallel
-on the collector thread plus `KX_GC_THREADS - 1` helpers (default `min(cores, 4)`), with atomic header
+on the collector thread plus `ZGC_THREADS - 1` helpers (default `min(cores, 4)`), with atomic header
 updates (CAS on the color, atomic add on the CRC) and shared work stealing; CollectWhite, validation and
 log application stay on the collector thread, separated from the parallel phases by a barrier.
 Scan does not walk down from the roots (Bacon & Rajan): every object MarkGray grayed is a root or on a
@@ -309,7 +309,7 @@ the collector thread alone (measured: more threads only add synchronization ther
 
 Generations: an object that Scan finds externally referenced (black) is promoted to the old generation
 (header bit 39, `stable`). An increment or write barrier only marks it dirty, since neither can make it
-garbage. A decrement that leaves it alive also keeps it in the old generation (`KX_GC_DEFER_LIVE`, default
+garbage. A decrement that leaves it alive also keeps it in the old generation (`ZGC_DEFER_LIVE`, default
 on): it is marked dirty and goes straight to the deferred list below instead of becoming a minor root. A
 detection already proved it externally referenced, and on live-data churn (lru: every pointer swap
 decrements live neighbours) re-tracing it in minors found nothing and cost most of the collector time.
@@ -317,8 +317,8 @@ Deferred live roots wait in a batch: once it holds at least 4096 objects and 1/8
 (or 65536 objects), they are demoted and handed to the next minor detection, so garbage cycles reached
 through old objects do not wait for a major (`cycles` peak RSS 25 -> 16.6 MiB). A flush whose minor found
 almost only live data doubles the ratio (up to 1/4096; lru), one that found garbage resets it
-(`KX_GC_DEFER_FLUSH`, default 8). Deferred objects that die meanwhile are zombies; once at least 4096 exist
-and they make up half of the waiting lists, the collector sweeps the lists and returns their memory. With `KX_GC_DEFER_LIVE=0` a decrement demotes the object, as before. A minor detection treats
+(`ZGC_DEFER_FLUSH`, default 8). Deferred objects that die meanwhile are zombies; once at least 4096 exist
+and they make up half of the waiting lists, the collector sweeps the lists and returns their memory. With `ZGC_DEFER_LIVE=0` a decrement demotes the object, as before. A minor detection treats
 stable objects as opaque live objects, so it never re-traces the live graph: its cost is proportional to
 the objects touched since the last scan. Garbage cycles that run through stable objects are still found:
 a root whose minor detection stopped at a stable object and did not turn white stays buffered in a
@@ -330,7 +330,7 @@ not keep each other alive until the next major detection.
 
 Program exit does not drain the queue: the process exits and the OS reclaims the memory. Builds that
 inspect the heap at exit drain it stop-the-world first: `--leak-check`, `--alloc malloc` (ASan and
-macOS `leaks` builds), or any build with `KX_GC_EXIT_DRAIN=1`.
+macOS `leaks` builds), or any build with `ZGC_EXIT_DRAIN=1`.
 
 Traced objects use 64 KiB-aligned size-class slabs registered in a page bitmap (one bit per 64 KiB page of
 the 48-bit user address space: 512 MiB of lazily touched virtual memory; Linux aarch64 maps user memory
@@ -347,35 +347,31 @@ The unit test `gc_unit.c`
 
 | variable | effect |
 |---|---|
-| `ZGC` | compile time: default for `--gc` (deprecated fallbacks: `ZKOTLIN_GC`, `NEWKOTLIN_GC`) |
-| `ZGC_DIR` | compile time: directory with implementations (default `<runtime>/../gc`; deprecated fallbacks: `ZKOTLIN_GC_DIR`, `NEWKOTLIN_GC_DIR`) |
-| `KX_GC_STATS=1` | run time: print `gc-stats: gc=... collections=... reclaimed=... pause_total=... pause_max=...` (ms) at exit |
-| `KX_GC_BUDGET_US` | run time, `incremental` only: per-step budget in microseconds (default 500) |
-| `KX_GC_FREE_BUDGET_US` | run time, `epoch` only: time per epoch boundary for freeing returned objects (default half of `KX_GC_TARGET_PAUSE_US`: 1500; Zig port: a quarter of its 1000, 250) |
-| `KX_GC_BOUNDARY_KEEP` | run time, `epoch` only: returned dead objects an epoch boundary leaves to allocation-paced freeing (default 16384; 0 frees everything at the boundary) |
-| `KX_GC_THREADS` | run time, `epoch` only: collector threads for parallel trial deletion (default min(cores, 4)) |
-| `KX_GC_MAX_QUEUED` | run time, `epoch` only: logs the collector may fall behind before the program waits (default: adaptive, 2-16) |
-| `KX_GC_EXIT_DRAIN=1` | run time, `epoch` only: drain the queue at exit even without `--leak-check` / `--alloc malloc` |
-| `KX_GC_EARLY_SCAN` | run time, C `epoch` only: early validation frees a candidate batch before the queue is applied when no queued log names a member or a member's traced child; it scans at most this many queued entries (default 32 x 32768; 0 disables it) |
-| `KX_GC_EARLY_SCAN_PER_MEMBER` | run time, C `epoch` only: early validation also scans at most this many queued entries per batch member (default 2; 0: no such bound), so the scan costs no more than the member set it is checked against: a whole queue scanned for each small batch was most of the collector's time (kt live_heap_churn 0.31 -> 0.20 s) |
-| `KX_GC_DEBUG=1` | run time, `epoch` only: print epoch/detection/validation counters at each full collection |
+| `ZGC_STATS=1` | run time: print `gc-stats: gc=... collections=... reclaimed=... pause_total=... pause_max=...` (ms) at exit |
+| `ZGC_BUDGET_US` | run time, `incremental` only: per-step budget in microseconds (default 500) |
+| `ZGC_FREE_BUDGET_US` | run time, `epoch` only: time per epoch boundary for freeing returned objects (default half of `ZGC_TARGET_PAUSE_US`: 1500; Zig port: a quarter of its 1000, 250) |
+| `ZGC_BOUNDARY_KEEP` | run time, `epoch` only: returned dead objects an epoch boundary leaves to allocation-paced freeing (default 16384; 0 frees everything at the boundary) |
+| `ZGC_THREADS` | run time, `epoch` only: collector threads for parallel trial deletion (default min(cores, 4)) |
+| `ZGC_MAX_QUEUED` | run time, `epoch` only: logs the collector may fall behind before the program waits (default: adaptive, 2-16) |
+| `ZGC_EXIT_DRAIN=1` | run time, `epoch` only: drain the queue at exit even without `--leak-check` / `--alloc malloc` |
+| `ZGC_EARLY_SCAN` | run time, C `epoch` only: early validation frees a candidate batch before the queue is applied when no queued log names a member or a member's traced child; it scans at most this many queued entries (default 32 x 32768; 0 disables it) |
+| `ZGC_EARLY_SCAN_PER_MEMBER` | run time, C `epoch` only: early validation also scans at most this many queued entries per batch member (default 2; 0: no such bound), so the scan costs no more than the member set it is checked against: a whole queue scanned for each small batch was most of the collector's time (kt live_heap_churn 0.31 -> 0.20 s) |
+| `ZGC_DEBUG=1` | run time, `epoch` only: print epoch/detection/validation counters at each full collection |
 
 ## 9. Adding an implementation
 
-1. Create `compiler/gc/<name>/gc.c` implementing every function of `kxgc.h`. RC implementations include
+1. Create `<name>/gc.c` implementing every function of `zgc.h`. RC implementations include
    `common/regions.inc`; cycle collectors add `common/object.inc` and `common/trial_deletion.inc`.
-2. Add `compiler/gc/<name>/caps` listing what tests may expect: `cycles` (reclaims cycles), `precise`
+2. Add `<name>/caps` listing what tests may expect: `cycles` (reclaims cycles), `precise`
    (zero live objects under `--leak-check`), `asan` (works under ASan), `deferred` (generated code logs RC
    operations on traced objects through `rt_gc_log_inc`/`rt_gc_log_dec`/`rt_gc_write_barrier`).
 3. If it needs extra clang flags, add an executable `config.sh` that prints them.
-4. Run `compiler/gc/tests/run.sh` (picks it up automatically) and the benchmarks below.
+4. Run `zig build test` and the standalone C checks in `bench/perf/check.sh`.
 
 ## 10. Testing and benchmarking
 
-- `compiler/test.sh`: everything, including leak tests and `compiler/gc/tests/run.sh`.
-- `GCS="default incremental" compiler/gc/tests/run.sh`: GC unit tests (-O1/-O3), Kotlin tests, leak-check
-  and ASan per implementation. Tests marked `// gc-needs: cycles` are skipped without the `cycles` cap.
-- `bench/gc/compare.sh default incremental`: full KotlinX suite per GC, interleaved over `ROUNDS` rounds (median).
-- `bench/gc/micro.sh default incremental`: GC microbenchmarks (time, peak RSS, pauses).
-- Results are appended, one file per benchmark, under `bench/results/` (see
-  [`bench/gc/README.md`](../../../bench/gc/README.md)).
+- `zig build test`: native collector and ABI tests for every implementation.
+- `bench/perf/check.sh`: standalone C reference checks and native Zig tests.
+- `bench/workloads/`: standalone workloads; results and methodology in
+  [the benchmark documentation](benchmarks/zgc/README.md).
+- Language-specific integration suites are owned by consuming runtimes.

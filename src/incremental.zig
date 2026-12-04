@@ -11,7 +11,7 @@
 //!   candidates.
 //! - A candidate set is garbage when, at one instant, every member has exactly as many references
 //!   as the members hold to it. That is checked batch by batch, each batch (a few seeds and the
-//!   candidates they reach) in one piece: nothing in `kxgc.h` tells the collector that the program
+//!   candidates they reach) in one piece: nothing in `zgc.h` tells the collector that the program
 //!   moved a reference, so the check cannot be spread over steps. A step is therefore bounded by
 //!   the budget plus the check of one batch, and one batch by the largest garbage structure, never
 //!   by the heap. What the check found garbage the program cannot reach: it is released and freed
@@ -26,16 +26,16 @@
 //!   the heap grows: then the deferred roots are gone through (`sweep`).
 //! - An object the cycle has reached is `HELD`: `rt_free_trace` keeps its memory until the cycle
 //!   lets go of it, so the collector's sets never name freed memory. The buffered bit stays what
-//!   `kxgc.h` says, "in the root buffer": a held object the program decrements is buffered again,
+//!   `zgc.h` says, "in the root buffer": a held object the program decrements is buffered again,
 //!   for the next cycle, which is what makes a cycle that became garbage meanwhile a root again.
 //! - The root buffer and the sets of a cycle are bitmaps, one bit per 8 bytes of the 16 KiB of
 //!   address space they cover (1.6% of the objects' memory at most) instead of 8 bytes per object.
-//! - A step runs for `KX_GC_BUDGET_US` (default 500 us) when enough roots are buffered, then every
+//! - A step runs for `ZGC_BUDGET_US` (default 500 us) when enough roots are buffered, then every
 //!   CC_WAKE new roots while a cycle is unfinished, and leaves the program at least as long as it
 //!   took; less, down to nothing, as the buffer grows towards the threshold, so that a program
 //!   cannot buffer garbage faster than it is collected.
 const std = @import("std");
-const kx = @import("kxgc");
+const abi = @import("zgc");
 const host = @import("host");
 const regions = @import("common/regions.zig");
 const obj = @import("common/object.zig");
@@ -61,7 +61,7 @@ const GROW_MAJOR: usize = 64;
 const GROW_SWEEP: usize = 16;
 const GROW_STEP: usize = 8;
 
-// Header bits of a cycle, above the count, color and buffered bit of kxgc.h (generated code keeps
+// Header bits of a cycle, above the count, color and buffered bit of zgc.h (generated code keeps
 // them: it adds to the count and sets or clears the color).
 /// Reached by the running cycle and named in its sets: `rt_free_trace` keeps the memory.
 const HELD: u64 = 1 << 35;
@@ -145,7 +145,7 @@ var threshold: usize = td_mod.CC_MIN_THRESHOLD;
 var cc_trigger: usize = td_mod.CC_MIN_THRESHOLD;
 var cc_running: bool = false;
 var cc_budget_ns: i64 = -1;
-var gc_stats = kx.Stats{};
+var gc_stats = abi.Stats{};
 /// Objects traversed by `mark` and objects reclaimed in the running cycle: the threshold adapts
 /// once per cycle.
 var cycle_traced: usize = 0;
@@ -293,15 +293,14 @@ pub export fn rt_cc_dead(p: ?*anyopaque) void {
 }
 
 /// Microseconds to nanoseconds, negative as 0 and saturating. Clamped before a plain multiply:
-/// LLVM turns `*|` on a value known non-negative into @llvm.umul.fix.sat.i63, which the ZKotlin JS
-/// backend (--target=js translates this collector's bitcode) cannot translate.
+/// LLVM turns `*|` on a value known non-negative into @llvm.umul.fix.sat.i63, which is not supported by all consumer bitcode translators.
 fn usToNs(us: i64) i64 {
     return std.math.clamp(us, 0, std.math.maxInt(i64) / 1000) * 1000;
 }
 
 fn budgetNs() i64 {
     if (cc_budget_ns < 0) {
-        cc_budget_ns = usToNs(host.getenv_i64("KX_GC_BUDGET_US", CC_DEFAULT_BUDGET_US));
+        cc_budget_ns = usToNs(host.getenv_i64("ZGC_BUDGET_US", CC_DEFAULT_BUDGET_US));
     }
     return cc_budget_ns;
 }
@@ -839,7 +838,7 @@ pub export fn rt_gc_collect() void {
     while ((phase != .idle or pending.count != 0 or deferred.count != 0) and !cc_running) step(0, true, true);
 }
 
-/// Optional (not in kxgc.h): one bounded step with the caller's budget, for hosts that have idle
+/// Optional (not in zgc.h): one bounded step with the caller's budget, for hosts that have idle
 /// time to give, e.g. a JS/wasm event loop from requestIdleCallback or between frames. Returns the
 /// roots still buffered (deferred ones too: idle time is when a major cycle costs the program
 /// nothing), plus one while a cycle is unfinished: 0 when there is nothing left to do.
@@ -853,7 +852,7 @@ pub export fn rt_gc_idle_step(budget_us: i64) usize {
 pub export fn rt_gc_name() [*:0]const u8 {
     return "incremental";
 }
-pub export fn rt_gc_stats(out: *kx.Stats) void {
+pub export fn rt_gc_stats(out: *abi.Stats) void {
     out.* = gc_stats;
 }
 
@@ -879,7 +878,7 @@ pub export fn rt_gc_write_barrier(o: ?*anyopaque) void {
 }
 pub export fn rt_gc_root_hint(p: ?*anyopaque) void {
     const o = p orelse return;
-    if ((obj.header(o).* & kx.CNT_MASK) != 0) rt_cc_possible_root(o);
+    if ((obj.header(o).* & abi.CNT_MASK) != 0) rt_cc_possible_root(o);
 }
 pub export fn rt_gc_free_later(p: ?*anyopaque) void {
     _ = p;
@@ -915,7 +914,7 @@ pub fn debugCycleBits(p: *anyopaque) u64 {
 pub fn debugHeldDead() usize {
     return held_dead;
 }
-/// Archive one_pass.c is run with KX_GC_BUDGET_US=0.
+/// Archive one_pass.c is run with ZGC_BUDGET_US=0.
 pub fn debugSetBudgetUs(us: i64) void {
     cc_budget_ns = us * 1000;
 }

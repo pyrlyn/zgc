@@ -4,7 +4,7 @@
   run.py --bin-dir DIR --out DIR [--runs 5] [--cases a,b] [--configs a,b] [--ops-rounds 5] [--ops-n N]
 
 DIR holds workloads.<config> and ops.<config> binaries plus configs.json: {config: {"env": {...}}}.
-Per (case, config): one warm-up, then --runs timed runs interleaved over configs (KX_GC_STATS=1: time from
+Per (case, config): one warm-up, then --runs timed runs interleaved over configs (ZGC_STATS=1: time from
 the program's nanos=, peak RSS from the program's own VmHWM (wait4 ru_maxrss kept as wait4_maxrss: it includes
 this runner's memory from before exec), gc-stats line), then one extra run sampled every
 SAMPLE_S for the average RSS (kept out of the timed runs so the sampler does not steal a core).
@@ -90,7 +90,7 @@ def main():
 
     def env_of(c, stats=True):
         e = dict(os.environ); e.update(cfgs[c].get("env", {}))
-        if stats: e["KX_GC_STATS"] = "1"
+        if stats: e["ZGC_STATS"] = "1"
         return e
 
     def log(rec):

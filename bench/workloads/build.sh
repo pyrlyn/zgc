@@ -4,12 +4,12 @@
 #     c-perceus c-incremental c-epoch c-rc, c-boehm (bench/third_party/boehm + bdwgc)
 #   Zig port (zig build gc-libs, ReleaseFast static libs linked into the same C drivers; no cross-language LTO):
 #     zig-<gc> for rc perceus incremental epoch compact, in modes: default, -Dpool, -Dplain-malloc
-#   Runtime knob: c-epoch-t1 (KX_GC_THREADS=1; default min(cores, 4); the Zig epoch has one collector thread).
+#   Runtime knob: c-epoch-t1 (ZGC_THREADS=1; default min(cores, 4); the Zig epoch has one collector thread).
 #   BDWGC_DIR=<prefix of bdwgc>  OUT=<bin dir>  ZIG=<zig 0.17.1 binary>
 set -eu
 ROOT=$(pwd)
 OUT=${OUT:-$ROOT/bench-bin}; CC=${CC:-clang}; ZIG=${ZIG:-zig}; OPT=${OPT:--O3 -flto}
-HOST=$ROOT/artifacts/c-baseline/host/kx_runtime_host.c
+HOST=$ROOT/common/standalone_host.c
 mkdir -p "$OUT"
 [ "$($ZIG version)" = 0.17.1 ] || { echo "need Zig 0.17.1, got $($ZIG version)" >&2; exit 1; }
 cfg='{'
@@ -24,7 +24,7 @@ build_c() {  # name, gc dir, extra flags, lib source(s)
 }
 for g in perceus incremental epoch rc; do build_c "c-$g" "$ROOT/$g" "" ""; add "c-$g" '{}'; done
 cp "$OUT/workloads.c-epoch" "$OUT/workloads.c-epoch-t1"; cp "$OUT/ops.c-epoch" "$OUT/ops.c-epoch-t1"
-add c-epoch-t1 '{"KX_GC_THREADS": "1"}'
+add c-epoch-t1 '{"ZGC_THREADS": "1"}'
 B=${BDWGC_DIR:?set BDWGC_DIR}
 build_c c-boehm "$ROOT/bench/third_party/boehm" "-I$B/include" "-L$B/lib -lgc -Wl,-rpath,$B/lib"
 add c-boehm '{}'

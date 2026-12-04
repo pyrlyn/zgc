@@ -9,17 +9,17 @@
 #include <assert.h>
 
 enum { FANOUT = 64 };
-typedef struct Node { uint64_t hdr; KxVTab *vt; struct Node *edges[FANOUT]; } Node;
+typedef struct Node { uint64_t hdr; ZgcVTab *vt; struct Node *edges[FANOUT]; } Node;
 static size_t freed, released, visits;
 static void node_rel(void *p) { (void)p; abort(); } /* All edges in this test are traced. */
 static void node_free(void *p) { freed++; rt_free_trace(p, sizeof(Node)); }
 static void node_relo(void *p) { (void)p; released++; }
-static void node_trav(void *p, kx_visit_fn visit) {
+static void node_trav(void *p, zgc_visit_fn visit) {
     visits++;
     Node *n = p;
     for (size_t i = 0; i < FANOUT; i++) visit(n->edges[i]);
 }
-static KxVTab node_vt = { node_rel, node_trav, node_relo, node_free, (void *)1 };
+static ZgcVTab node_vt = { node_rel, node_trav, node_relo, node_free, (void *)1 };
 
 static Node *node_new(void) {
     Node *n = rt_alloc_trace(sizeof *n);
@@ -67,7 +67,7 @@ int main(int argc, char **argv) {
     rt_gc_collect();
     assert(freed == count + 3 && released == count + 3);
 
-    KxGcStats stats;
+    ZgcStats stats;
     rt_gc_stats(&stats);
     printf("gc=%s work_bytes=%zu pause_total_ns=%lld pause_max_ns=%lld\n", rt_gc_name(),
            cc_work.cap * sizeof(void *), (long long)stats.pause_ns_total, (long long)stats.pause_ns_max);

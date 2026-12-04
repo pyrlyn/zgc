@@ -5,12 +5,12 @@
 //! Each round builds the chain, drops its head, then allocates and drops `churn` objects.
 const std = @import("std");
 const gc = @import("collector");
-const kx = @import("kxgc");
+const abi = @import("zgc");
 const host = @import("host");
 
 const Obj = extern struct {
     hdr: u64,
-    vt: *kx.VTab,
+    vt: *abi.VTab,
     prev: ?*Obj,
     next: ?*Obj,
     val: i64,
@@ -22,7 +22,7 @@ fn objFree(p: ?*anyopaque) callconv(.c) void {
     freed += 1;
     gc.freeTrace(p, @sizeOf(Obj));
 }
-fn objTrav(p: ?*anyopaque, f: ?kx.VisitFn) callconv(.c) void {
+fn objTrav(p: ?*anyopaque, f: ?abi.VisitFn) callconv(.c) void {
     const o: *Obj = @ptrCast(@alignCast(p));
     f.?(o.prev);
     f.?(o.next);
@@ -32,7 +32,7 @@ fn objRel(p: ?*anyopaque) callconv(.c) void {
     gc.logDec(p);
 }
 
-var vt: kx.VTab = .{ .rel = objRel, .trav = objTrav, .relo = objRelo, .freemem = objFree, .cyclic = @ptrFromInt(1) };
+var vt: abi.VTab = .{ .rel = objRel, .trav = objTrav, .relo = objRelo, .freemem = objFree, .cyclic = @ptrFromInt(1) };
 
 fn newObj(v: i64) *Obj {
     const o: *Obj = @ptrCast(@alignCast(gc.allocTrace(@sizeOf(Obj)).?));

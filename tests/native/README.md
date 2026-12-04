@@ -1,9 +1,9 @@
 # Native Zig GC tests
 
 These tests drive the **Zig collectors** in `src/`, not the C files.
-They port `tests/archive/unit/gc_unit.c`, `tests/zig/src/unit/api_test.zig`,
+They port `tests/archive/unit/gc_unit.c`, the historical compiler-integration API suite,
 `tests/archive/unit/traversal.c`, `tests/archive/incremental/one_pass.c`, and the scenario of
-`tests/incremental/slice_black.kt` (live root scanned black by an earlier slice, then released).
+the historical slice-black scenario (live root scanned black by an earlier slice, then released).
 
 ```sh
 # Official Zig 0.17.1
@@ -16,7 +16,7 @@ zig build -Dtarget=wasm32-wasi
 node scripts/wasm/run.mjs zig-out/bin/gc-test-incremental.wasm
 ```
 
-`tests/zig/` remains the historical harness that links **C** collectors.
+The historical compiler integration harness lives in [ZKotlin](https://github.com/pyrlyn/zkotlin/tree/main/native/gc/c/tests/zig).
 
 `epoch_c_address_space.c` is the one test here that drives the **C** epoch collector: it includes `epoch/gc.c`
 and registers page addresses above 2^47 (Linux aarch64 maps user memory up to 2^48), a regression test for the

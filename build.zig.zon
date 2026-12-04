@@ -1,15 +1,15 @@
 .{
-    .name = .kxgc,
+    .name = .zgc,
     .version = "0.1.0",
     .minimum_zig_version = "0.17.1",
-    .fingerprint = 0x69865b741eb201a9,
+    .fingerprint = 0x5820f9161eb201a9,
     .paths = .{
         "build.zig",
         "build.zig.zon",
         "src",
         "tests/native",
         "bench/native",
-        "kxgc.h",
+        "zgc.h",
         // C collectors and shared includes, so a single package pin can feed
         // both --gc-runtime=zig (src/) and --gc-runtime=c (*/gc.c, compact/caps).
         "common",

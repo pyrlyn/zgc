@@ -1,8 +1,8 @@
 //! Epoch collector: deferred RC + concurrent cycle collection.
 //! Port of `epoch/gc.c` (Bacon & Rajan concurrent trial deletion). Parallel
 //! MarkGray/Scan helpers, incremental major, side-minor and early-validation
-//! are implemented on one collector thread (equivalent to KX_GC_THREADS=1 /
-//! KX_GC_INC_MAJOR=0). Semantics of logs, CRC trial deletion, Sigma/Delta,
+//! are implemented on one collector thread (equivalent to ZGC_THREADS=1 /
+//! ZGC_INC_MAJOR=0). Semantics of logs, CRC trial deletion, Sigma/Delta,
 //! generations, return-to-mutator and exit drain match the C.
 //!
 //! Where it differs from C (docs/zig-port.md): the collector never makes the mutator wait for a
@@ -10,7 +10,7 @@
 //! hand over what they have released and apply one queued log in the middle of their own work.
 const std = @import("std");
 const builtin = @import("builtin");
-const kx = @import("kxgc");
+const abi = @import("zgc");
 const host = @import("host");
 const obj = @import("common/object.zig");
 const regions = @import("common/regions.zig");
@@ -74,7 +74,7 @@ const CRC_MASK: u64 = CRC_MAX << CRC_SHIFT;
 /// (`poll`), so such an object can die under it; its memory then waits for `settle`.
 const MARKED_BIT: u64 = 1 << 63;
 
-var gc_st = kx.Stats{};
+var gc_st = abi.Stats{};
 var page_bits: ?[*]std.atomic.Value(u64) = null;
 
 fn regAdd(addr: usize) void {
@@ -351,7 +351,7 @@ fn slabCmp(_: void, a: ?*anyopaque, b: ?*anyopaque) bool {
 fn slabFlush() void {
     if (slab_pending.len == 0) return;
     if (slab_keep < 0) {
-        slab_keep = host.getenv_i64("KX_GC_SLAB_KEEP", SLAB_RESIDENT_KEEP);
+        slab_keep = host.getenv_i64("ZGC_SLAB_KEEP", SLAB_RESIDENT_KEEP);
         if (slab_keep < 0) slab_keep = 0;
     }
     // The newest SLAB_FLUSH_MAX; `batch[0..n)` collects those to give back to the system.
@@ -429,7 +429,7 @@ noinline fn allocBig(size: i64) *anyopaque {
 }
 
 noinline fn initSlabRelease() void {
-    const e = std.c.getenv("KX_GC_SLAB_RELEASE");
+    const e = std.c.getenv("ZGC_SLAB_RELEASE");
     mut.slab_release = if (e != null and e.?[0] == '0') 0 else 1;
 }
 
@@ -452,7 +452,7 @@ noinline fn allocNoSlab(cls: usize) *anyopaque {
 
 fn bigRelease(p: *anyopaque, bytes: usize) void {
     if (big_madvise < 0) {
-        const e = std.c.getenv("KX_GC_MADVISE");
+        const e = std.c.getenv("ZGC_MADVISE");
         big_madvise = if (e != null and e.?[0] == '0') 0 else 1;
     }
     if (big_madvise == 0) return;
@@ -834,12 +834,12 @@ fn handoff(wait_until: i64) void {
         }
     }
     if (max_queued == 0) {
-        const qe = host.getenv_i64("KX_GC_MAX_QUEUED", 0);
+        const qe = host.getenv_i64("ZGC_MAX_QUEUED", 0);
         if (qe > 0) {
             max_queued = @intCast(qe);
             q_fixed = true;
         } else max_queued = Q_ADAPT_START;
-        q_target_ns = @max(host.getenv_i64("KX_GC_TARGET_PAUSE_US", TARGET_PAUSE_US_DEFAULT), 0) *| 1000;
+        q_target_ns = @max(host.getenv_i64("ZGC_TARGET_PAUSE_US", TARGET_PAUSE_US_DEFAULT), 0) *| 1000;
     }
     // The collector is behind. Waiting for it is the pause: C waits until the queue is short again,
     // however long the collector takes (5-18 ms while it released a million objects that died
@@ -971,7 +971,7 @@ const DeferSet = struct {
                     const s: *anyopaque = @ptrFromInt((dp.pg << PAGE_SHIFT) | ((wi << 6 | @ctz(w)) << 3));
                     if (!has(s, ZOMBIE_BIT)) continue;
                     clrBit(s, ZOMBIE_BIT);
-                    clrBit(s, kx.BUF_BIT);
+                    clrBit(s, abi.BUF_BIT);
                     retPush(s);
                     word.* &= ~(w & (~w +% 1));
                     dp.n -= 1;
@@ -1176,7 +1176,7 @@ fn releaseChildren(p: *anyopaque, ret: usize) void {
     c_releasing = true;
     const tm = coll_tm;
     const pm = tm.*;
-    tm.* = kx.TRAV_RELEASE;
+    tm.* = abi.TRAV_RELEASE;
     while (c_dying.len != 0) {
         const e = @intFromPtr(c_dying.pop().?);
         const x: *anyopaque = @ptrFromInt(e & ~DYING_RETURN);
@@ -1307,8 +1307,8 @@ fn applyTaken(l: *Log) void {
 
 fn possibleRoot(p: *anyopaque) void {
     obj.setColor(p, obj.PURPLE);
-    if (!has(p, kx.BUF_BIT)) {
-        setBit(p, kx.BUF_BIT);
+    if (!has(p, abi.BUF_BIT)) {
+        setBit(p, abi.BUF_BIT);
         c_roots.push(p);
     }
 }
@@ -1322,7 +1322,7 @@ fn possibleRoot(p: *anyopaque) void {
 /// being traced; in `c_live_def` it came back with every flush.
 /// Out of line, like `releaseDead`: once per object and flush, and `decApply` must stay small.
 noinline fn deferLive(p: *anyopaque, h: u64) void {
-    setBit(p, kx.BUF_BIT);
+    setBit(p, abi.BUF_BIT);
     if (h & MARKED_BIT != 0) {
         c_deferred.push(p);
         return;
@@ -1335,25 +1335,25 @@ noinline fn deferLive(p: *anyopaque, h: u64) void {
 // as a call per decrement, which cost rc_pair a quarter of its speed.
 inline fn decApply(p: *anyopaque) void {
     const h = obj.header(p).*;
-    if (h & kx.CNT_MASK == 0) host.rt_panic("epoch GC: reference count underflow");
-    if ((h & (STABLE_BIT | MARKED_BIT)) != 0 and (h & kx.CNT_MASK) > 1 and defer_live) {
+    if (h & abi.CNT_MASK == 0) host.rt_panic("epoch GC: reference count underflow");
+    if ((h & (STABLE_BIT | MARKED_BIT)) != 0 and (h & abi.CNT_MASK) > 1 and defer_live) {
         obj.header(p).* = (h - 1) | DIRTY_BIT;
-        if ((h & (kx.BUF_BIT | CAND_BIT)) == 0) deferLive(p, h);
+        if ((h & (abi.BUF_BIT | CAND_BIT)) == 0) deferLive(p, h);
         return;
     }
     obj.header(p).* = h - 1;
     touch(p);
     if (obj.refCount(p) == 0) {
-        if (has(p, CAND_BIT)) setBit(p, DEAD_BIT) else if (has(p, kx.BUF_BIT)) releaseZombie(p) else releaseDead(p);
+        if (has(p, CAND_BIT)) setBit(p, DEAD_BIT) else if (has(p, abi.BUF_BIT)) releaseZombie(p) else releaseDead(p);
     } else possibleRoot(p);
 }
 
 fn hintApply(p: *anyopaque) void {
     const h = obj.header(p).*;
-    if (h & kx.CNT_MASK == 0) return;
+    if (h & abi.CNT_MASK == 0) return;
     if ((h & (STABLE_BIT | MARKED_BIT)) != 0 and defer_live) {
         obj.header(p).* = h | DIRTY_BIT;
-        if ((h & (kx.BUF_BIT | CAND_BIT)) == 0) deferLive(p, h);
+        if ((h & (abi.BUF_BIT | CAND_BIT)) == 0) deferLive(p, h);
         return;
     }
     touch(p);
@@ -1398,7 +1398,7 @@ fn mgChild(t: ?*anyopaque) callconv(.c) void {
     if (h & MARKED_BIT == 0) {
         // First visit of this detection. Not "not gray yet" (C): a log applied meanwhile repaints a
         // gray object purple, and its DIRTY bit, set by that log, must not be cleared again.
-        h = (h & ~(kx.COLOR_MASK | DIRTY_BIT)) | (@as(u64, obj.GRAY) << kx.COLOR_SHIFT) | MARKED_BIT;
+        h = (h & ~(abi.COLOR_MASK | DIRTY_BIT)) | (@as(u64, obj.GRAY) << abi.COLOR_SHIFT) | MARKED_BIT;
         obj.header(p).* = h;
         // C `stack_push(&tw->marked, t)`, which the port had dropped: only the roots were settled
         // after a detection. An object that lost the edge MarkGray reached it through stayed gray
@@ -1414,10 +1414,10 @@ fn sbChild(t: ?*anyopaque) callconv(.c) void {
     const p = t orelse return;
     if (!isTraced(p)) return;
     const h = obj.header(p).*;
-    if (h & (CAND_BIT | DEAD_BIT) != 0 or h & kx.CNT_MASK == 0) return;
+    if (h & (CAND_BIT | DEAD_BIT) != 0 or h & abi.CNT_MASK == 0) return;
     // Not black: gray or white (marked by this detection) or purple (a buffered root). Either pins the object
     // while it waits in `c_black`.
-    if (((h >> kx.COLOR_SHIFT) & 3) != obj.BLACK) {
+    if (((h >> abi.COLOR_SHIFT) & 3) != obj.BLACK) {
         obj.setColor(p, obj.BLACK);
         setCrc(p, 0);
         promote(p);
@@ -1431,11 +1431,11 @@ var c_marked = obj.PtrStack{};
 
 fn scanOne(x: *anyopaque) void {
     const h = obj.header(x).*;
-    if (((h >> kx.COLOR_SHIFT) & 3) != obj.GRAY) return;
+    if (((h >> abi.COLOR_SHIFT) & 3) != obj.GRAY) return;
     // Died since it was marked (a log applied by `poll`): its children were released and may be
     // freed already. `settle` returns it.
-    if (h & kx.CNT_MASK == 0) return;
-    const ext: i64 = @as(i64, @intCast(h & kx.CNT_MASK)) - @as(i64, @intCast((h >> CRC_SHIFT) & CRC_MAX));
+    if (h & abi.CNT_MASK == 0) return;
+    const ext: i64 = @as(i64, @intCast(h & abi.CNT_MASK)) - @as(i64, @intCast((h >> CRC_SHIFT) & CRC_MAX));
     if (ext > 0) {
         obj.setColor(x, obj.BLACK);
         setCrc(x, 0);
@@ -1554,7 +1554,7 @@ fn freeCycleChild(t: ?*anyopaque) callconv(.c) void {
         // mutator operation, so the member is not touched (the Delta test still passes) and does not
         // become a root.
         const h = obj.header(p).*;
-        if (h & kx.CNT_MASK == 0) host.rt_panic("epoch GC: reference count underflow");
+        if (h & abi.CNT_MASK == 0) host.rt_panic("epoch GC: reference count underflow");
         // Down to zero it is not DEAD (that fails the older set): it goes with its set, or is released
         // as dead if that set fails after all.
         obj.header(p).* = h - 1;
@@ -1628,7 +1628,7 @@ fn validate(id: u64, segs: []const []?*anyopaque, credit: usize) usize {
     if (ok) {
         const tm = coll_tm;
         const pm = tm.*;
-        tm.* = kx.TRAV_RELEASE;
+        tm.* = abi.TRAV_RELEASE;
         // The set is garbage from here on, whatever the logs applied on the way say: only stale
         // hints and write-barrier entries can still name a member, and a hint that buffers one
         // makes it a zombie below.
@@ -1636,7 +1636,7 @@ fn validate(id: u64, segs: []const []?*anyopaque, credit: usize) usize {
         for (segs) |seg| {
             for (seg) |m| {
                 if (obj.vtab(m.?).trav) |trav| trav(m.?, freeCycleChild);
-                tm.* = kx.TRAV_RELEASE; // a cascade inside restored its own saved mode
+                tm.* = abi.TRAV_RELEASE; // a cascade inside restored its own saved mode
                 tick();
             }
             n += seg.len;
@@ -1648,9 +1648,9 @@ fn validate(id: u64, segs: []const []?*anyopaque, credit: usize) usize {
                 clrBit(x, CAND_BIT);
                 obj.setColor(x, obj.BLACK);
                 setCrc(x, 0);
-                obj.header(x).* &= ~kx.CNT_MASK;
+                obj.header(x).* &= ~abi.CNT_MASK;
                 // Returned with its chunk.
-                if (has(x, kx.BUF_BIT)) {
+                if (has(x, abi.BUF_BIT)) {
                     setBit(x, ZOMBIE_BIT);
                     slot.* = null;
                 }
@@ -1667,7 +1667,7 @@ fn validate(id: u64, segs: []const []?*anyopaque, credit: usize) usize {
             obj.setColor(x, obj.BLACK);
             setCrc(x, 0);
             if (has(x, DEAD_BIT) or obj.refCount(x) == 0) {
-                if (has(x, kx.BUF_BIT)) releaseZombie(x) else releaseDead(x);
+                if (has(x, abi.BUF_BIT)) releaseZombie(x) else releaseDead(x);
             } else possibleRoot(x);
         }
     }
@@ -1752,7 +1752,7 @@ fn detectPrepare(major: bool) obj.PtrStack {
         const s = roots.at(i).?;
         if (has(s, DEAD_BIT) and !has(s, CAND_BIT | ZOMBIE_BIT)) {
             roots.set(i, null);
-            obj.header(s).* &= ~(DEAD_BIT | kx.BUF_BIT);
+            obj.header(s).* &= ~(DEAD_BIT | abi.BUF_BIT);
             releaseDead(s);
         }
     }
@@ -1760,7 +1760,7 @@ fn detectPrepare(major: bool) obj.PtrStack {
     i = 0;
     while (i < roots.len) : (i += 1) {
         const s = roots.at(i) orelse continue;
-        clrBit(s, kx.BUF_BIT);
+        clrBit(s, abi.BUF_BIT);
         if (has(s, ZOMBIE_BIT)) {
             clrBit(s, ZOMBIE_BIT);
             retPush(s);
@@ -1791,7 +1791,7 @@ fn settle(x: *anyopaque) void {
     if (obj.color(x) == obj.GRAY or obj.color(x) == obj.WHITE) obj.setColor(x, obj.BLACK);
     setCrc(x, 0);
     // Died during the detection (`releaseDead`). A buffered one stays a zombie of its root list.
-    if (h & (ZOMBIE_BIT | kx.BUF_BIT) == ZOMBIE_BIT) {
+    if (h & (ZOMBIE_BIT | abi.BUF_BIT) == ZOMBIE_BIT) {
         clrBit(x, ZOMBIE_BIT);
         retPush(x);
     }
@@ -1854,8 +1854,8 @@ fn detect(major: bool) void {
         i = 0;
         while (i < roots.len) : (i += 1) {
             const s = roots.at(i).?;
-            if (obj.refCount(s) != 0 and !has(s, CAND_BIT) and !has(s, kx.BUF_BIT)) {
-                setBit(s, kx.BUF_BIT);
+            if (obj.refCount(s) != 0 and !has(s, CAND_BIT) and !has(s, abi.BUF_BIT)) {
+                setBit(s, abi.BUF_BIT);
                 c_deferred.push(s);
             }
         }
@@ -1887,7 +1887,7 @@ fn flushLiveDef() void {
         const s = c_live_def.at(i).?;
         if (has(s, ZOMBIE_BIT)) {
             clrBit(s, ZOMBIE_BIT);
-            clrBit(s, kx.BUF_BIT);
+            clrBit(s, abi.BUF_BIT);
             retPush(s);
             continue;
         }
@@ -1985,7 +1985,7 @@ fn sweepList(st: *obj.PtrStack) void {
         const s = st.at(i).?;
         if (has(s, ZOMBIE_BIT)) {
             clrBit(s, ZOMBIE_BIT);
-            clrBit(s, kx.BUF_BIT);
+            clrBit(s, abi.BUF_BIT);
             retPush(s);
         } else {
             st.set(k, s);
@@ -2080,9 +2080,9 @@ fn freeHeld(all: bool) void {
 inline fn freeReturned(p: *anyopaque, tm: *c_int) void {
     // C free_returned: one vtab load, unconditional trav/relo/freemem calls.
     const vt = obj.vtab(p);
-    tm.* = kx.TRAV_FREE;
+    tm.* = abi.TRAV_FREE;
     vt.trav.?(p, mutReleaseChild);
-    tm.* = kx.TRAV_SCAN;
+    tm.* = abi.TRAV_SCAN;
     host.rt_relo_owner = 0;
     vt.relo.?(p);
     if (host.rt_relo_owner == 0) {
@@ -2139,13 +2139,13 @@ noinline fn freePaced() void {
 var log_cap_read = false;
 
 /// Once, before the first log: `handoff` starts one too when `rt_gc_collect` runs before anything
-/// was logged, and KX_GC_LOG_CAP, read only by `logFirst`, was then ignored for the whole run.
+/// was logged, and ZGC_LOG_CAP, read only by `logFirst`, was then ignored for the whole run.
 fn logCapInit() void {
     if (log_cap_read) return;
     log_cap_read = true;
     // C: a value <= 0 is ignored. Here 0 made every logged operation a boundary and a negative
     // one was cast to usize.
-    const fixed = host.getenv_i64("KX_GC_LOG_CAP", 0);
+    const fixed = host.getenv_i64("ZGC_LOG_CAP", 0);
     if (fixed > 0) {
         log_cap.store(@intCast(@min(fixed, LOG_CAP)), .monotonic);
         log_cap_fixed = true;
@@ -2190,17 +2190,17 @@ pub inline fn writeBarrier(o: ?*anyopaque) void {
     logOp(@intFromPtr(o) | OP_MOD);
 }
 
-/// C: KX_GC_TARGET_PAUSE_US defaults to 3000. A boundary here aims at 1 ms.
+/// C: ZGC_TARGET_PAUSE_US defaults to 3000. A boundary here aims at 1 ms.
 const TARGET_PAUSE_US_DEFAULT: i64 = 1000;
 const FREE_BUDGET_MIN_NS: i64 = 100_000;
 var free_budget_ns: i64 = -1;
 
-/// Time a boundary may spend freeing returned objects, counted from its start: KX_GC_FREE_BUDGET_US,
+/// Time a boundary may spend freeing returned objects, counted from its start: ZGC_FREE_BUDGET_US,
 /// by default a quarter of the target pause. Most returned objects are freed a few per allocation
 /// (`freePaced`); the boundary's share is for a program that frees without allocating.
 fn freeBudgetNs() i64 {
     if (free_budget_ns < 0) {
-        const us = host.getenv_i64("KX_GC_FREE_BUDGET_US", -1);
+        const us = host.getenv_i64("ZGC_FREE_BUDGET_US", -1);
         free_budget_ns = if (us >= 0) us *| 1000 else @max(@divTrunc(q_target_ns, 4), FREE_BUDGET_MIN_NS);
     }
     return free_budget_ns;
@@ -2256,12 +2256,12 @@ pub export fn rt_gc_free_later(p: ?*anyopaque) void {
 }
 
 fn exitDrain() bool {
-    return host.getenv_present("KX_GC_EXIT_DRAIN") or host.getenv_present("KX_GC_STATS");
+    return host.getenv_present("ZGC_EXIT_DRAIN") or host.getenv_present("ZGC_STATS");
 }
 
 pub export fn rt_gc_collect() void {
     if (mut.in_boundary) return;
-    // Tests and leak-check need a drain; standalone benches set KX_GC_STATS or KX_GC_EXIT_DRAIN.
+    // Tests and leak-check need a drain; standalone benches set ZGC_STATS or ZGC_EXIT_DRAIN.
     // Default C skips drain unless leak-check / malloc / EXIT_DRAIN. Native tests always drain.
     mut.in_boundary = true;
     const t0 = host.rt_nanos();
@@ -2304,7 +2304,7 @@ pub export fn rt_gc_collect() void {
 pub export fn rt_gc_name() [*:0]const u8 {
     return "epoch";
 }
-/// Tests: the freeing budget of a boundary (KX_GC_FREE_BUDGET_US); negative restores the default.
+/// Tests: the freeing budget of a boundary (ZGC_FREE_BUDGET_US); negative restores the default.
 pub fn debugSetFreeBudgetUs(us: i64) void {
     free_budget_ns = us * 1000;
 }
@@ -2323,10 +2323,10 @@ var force_major: bool = false;
 pub fn debugReturnsPending() usize {
     return mut.ret_local.n;
 }
-pub export fn rt_gc_stats(out: *kx.Stats) void {
+pub export fn rt_gc_stats(out: *abi.Stats) void {
     lock();
     out.* = gc_st;
-    if (host.getenv_present("KX_GC_DEBUG")) epochDebug();
+    if (host.getenv_present("ZGC_DEBUG")) epochDebug();
     unlock();
 }
 

@@ -19,7 +19,7 @@ pins to `v0.1.0` once those tags exist. The pins live in
   collector (`zgc`) with Boehm GC (`boehm`) on the six C micro-benchmark ports.
 - [`suites/collectors.toml`](../../suites/collectors.toml) includes every
   configuration `bench/workloads/build.sh` produces (C and Zig collectors, pool
-  and plain-malloc modes, `c-epoch-t1` with `KX_GC_THREADS=1`).
+  and plain-malloc modes, `c-epoch-t1` with `ZGC_THREADS=1`).
 - [`suites/smoke.toml`](../../suites/smoke.toml) is a tiny portable `/bin/sh` loop
   used only to check that zbmk and pyrlyn-charts are wired up.
 - Binaries are expected at `.tools/bench-bin/workloads.<config>` (or `$ZBMK_BIN_DIR`
@@ -75,7 +75,7 @@ binaries and does not overwrite published data.
   `nanos=` region, `VmHWM`, GC pause stats and a separate average-RSS sample.
   Those fields are not in a zbmk invoke report, so the existing `zgc_charts.py`
   pipeline stays the way to redraw the published vs-Boehm / collectors charts.
-- `c-epoch-t1` sets `KX_GC_THREADS=1` through `scripts/zbmk_invoke.py`, because
+- `c-epoch-t1` sets `ZGC_THREADS=1` through `scripts/zbmk_invoke.py`, because
   a zbmk suite cannot yet declare per-runtime environment variables.
 - GitHub Actions in the pyrlyn organisation is blocked by billing; no new CI job
   is added. The existing Benchmark charts workflow still checks the published

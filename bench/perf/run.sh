@@ -4,7 +4,7 @@
 # Env: RUNS (measured runs per case, default 5), QUICK=1 (largest size only, for fast iteration),
 #      GCS (collectors, default: every collector that has src/<gc>.zig or <gc>/gc.c),
 #      ZKOTLIN_ROOT (a built zkotlin checkout, compiler/build/zkotlinc.kexe present): also runs the Kotlin
-#      GC micro benches in bench/micro/, linked against this tree's collectors: suite kt-c (C sources,
+#      GC micro benches from ZKotlin native/gc/c/bench/micro/, linked against this tree's collectors: suite kt-c (C sources,
 #      ZKOTLIN_GC_DIR=<root>) and kt-zig (Zig libs from `zig build gc-libs`, ZKOTLIN_GC_ZIG_LIB_DIR),
 #      KT_GCS (collectors for the Kotlin benches, default "epoch perceus incremental"),
 #      KT_RUNTIMES (default "c zig").
@@ -18,7 +18,7 @@ WARMUPS=1
 QUICK="${QUICK:-0}"
 CC="${NK_CC:-clang}"
 C_OPT="${C_OPT:--O3 -flto}"
-HOST="$ROOT/artifacts/c-baseline/host/kx_runtime_host.c"
+HOST="$ROOT/common/standalone_host.c"
 BIN="$ROOT/zig-out/bin"
 CBIN="$ROOT/zig-out/perf-c"
 cd "$ROOT"
@@ -100,7 +100,8 @@ measure() {
     for rt in ${KT_RUNTIMES:-c zig}; do
       for g in $KT_GCS; do
         if [ "$rt" = zig ]; then zig build gc-libs -Dgc="$g" >&2; fi
-        for src in bench/micro/*.kt; do
+        for src in "$ZKOTLIN_ROOT"/native/gc/c/bench/micro/*.kt; do
+          [ -f "$src" ] || { echo "No ZKotlin GC microbench fixtures" >&2; exit 1; }
           b=$(basename "$src" .kt)
           case " $KT_EPOCH_ONLY " in *" $b "*) [ "$g" = epoch ] || continue;; esac
           ZKOTLIN_RUNTIME="$ZKOTLIN_ROOT/compiler/runtime/runtime.c" ZKOTLIN_GC_RUNTIME="$rt" \

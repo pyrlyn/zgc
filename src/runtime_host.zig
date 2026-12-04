@@ -1,4 +1,4 @@
-//! Consumer host (ZKotlin): runtime callbacks come from the consumer's runtime.c. This module is never
+//! Consumer host: runtime callbacks come from the consumer's runtime. This module is never
 //! linked together with the test bench host, which exports those callbacks.
 const c = @import("std").c;
 pub const oom = @import("lib/host_util.zig").oom;

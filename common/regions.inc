@@ -1,9 +1,9 @@
 // Shared object regions for the reference-counting implementations (default, rc): included by exactly
-// one gc.c. Defines rt_alloc / rt_free / rt_alloc_trace / rt_free_trace (kxgc.h).
+// one gc.c. Defines rt_alloc / rt_free / rt_alloc_trace / rt_free_trace (zgc.h).
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
-#include "kxgc.h"
+#include "zgc.h"
 
 // ---- object allocation: two regions ---------------------------------------
 // The compiler classifies every class (NativeBackend.cyclic): a class whose instances can lie on a
@@ -122,9 +122,9 @@ void *rt_gc_mem_calloc(size_t n) { void *p = calloc(1, n); if (!p && n) rt_panic
 void *rt_gc_mem_realloc(void *p, size_t n) { p = realloc(p, n); if (!p && n) rt_panic("OutOfMemoryError"); return p; }
 void rt_gc_mem_free(void *p) { free(p); }
 
-/* Deferred-RC hooks (kxgc.h): never called for this implementation (its caps do not list "deferred"). */
+/* Deferred-RC hooks (zgc.h): never called for this implementation (its caps do not list "deferred"). */
 void rt_gc_log_inc(void *p) { (void)p; rt_panic("rt_gc_log_inc without deferred RC"); }
 void rt_gc_log_dec(void *p) { (void)p; rt_panic("rt_gc_log_dec without deferred RC"); }
 void rt_gc_write_barrier(void *obj) { (void)obj; }
-void rt_gc_root_hint(void *p) { if (*(uint64_t *)p & KX_CNT_MASK) rt_cc_possible_root(p); }
+void rt_gc_root_hint(void *p) { if (*(uint64_t *)p & ZGC_CNT_MASK) rt_cc_possible_root(p); }
 void rt_gc_free_later(void *p) { (void)p; rt_panic("rt_gc_free_later without deferred RC"); }

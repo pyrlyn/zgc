@@ -1,5 +1,5 @@
 //! Plain reference counting, no cycle collector. Port of `rc/gc.c`.
-const kx = @import("kxgc");
+const abi = @import("zgc");
 const host = @import("host");
 const regions = @import("common/regions.zig");
 const obj = @import("common/object.zig");
@@ -55,7 +55,7 @@ pub export fn rt_gc_collect() void {}
 pub export fn rt_gc_name() [*:0]const u8 {
     return "rc";
 }
-pub export fn rt_gc_stats(out: *kx.Stats) void {
+pub export fn rt_gc_stats(out: *abi.Stats) void {
     out.* = .{};
 }
 
@@ -81,7 +81,7 @@ pub export fn rt_gc_write_barrier(o: ?*anyopaque) void {
 }
 pub export fn rt_gc_root_hint(p: ?*anyopaque) void {
     const o = p orelse return;
-    if ((obj.header(o).* & kx.CNT_MASK) != 0) rt_cc_possible_root(o);
+    if ((obj.header(o).* & abi.CNT_MASK) != 0) rt_cc_possible_root(o);
 }
 pub export fn rt_gc_free_later(p: ?*anyopaque) void {
     _ = p;

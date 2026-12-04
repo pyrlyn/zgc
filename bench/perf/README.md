@@ -11,7 +11,7 @@
 | `zig` | `bench/native/phases.zig` (size-class phases) | all | 10k / 100k / 400k live |
 | `zig` | `bench/native/drop.zig` (mass death under deferred RC) | epoch | 100k / 1M / 2M live |
 | `zig` | `bench/native/cycles.zig` (all scenarios in one process) | perceus incremental compact | N = 100k / 1M / 2M |
-| `kt-c`, `kt-zig` | `bench/micro/*.kt` compiled by ZKotlin against this tree's C sources / Zig libs | epoch perceus incremental (`huge_live_churn`, `wide_graph_churn`: epoch only) | fixed |
+| `kt-c`, `kt-zig` | `native/gc/c/bench/micro/*.kt` from the ZKotlin checkout compiled by ZKotlin against this tree's C sources / Zig libs | epoch perceus incremental (`huge_live_churn`, `wide_graph_churn`: epoch only) | fixed |
 
 ```sh
 ZKOTLIN_ROOT=~/path/to/built/zkotlin bench/perf/run.sh bench/results/perf/<name>.tsv   # full, ~10 min
@@ -26,7 +26,7 @@ run and every metric the programs print (ns/op, checksums, pauses); `<out>.tsv.m
 machine, toolchain and load average.
 
 `check.sh` runs the Zig suite in all four CI allocation modes, the C unit/traversal/one-pass tests
-(-O1, -O3, ASan), and with `ZKOTLIN_ROOT` every `tests/{kt,epoch,incremental}/*.kt` program on the C and
+(-O1, -O3, ASan), and with `ZKOTLIN_ROOT` every `native/gc/c/tests/{kt,epoch,incremental}/*.kt` in ZKotlin program on the C and
 the Zig runtime, plus `--leak-check` builds for collectors with the `precise` capability.
 
 ## Results: perf/2x-speed-half-memory (2026-11-30)
