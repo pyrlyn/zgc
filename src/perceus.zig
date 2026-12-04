@@ -6,11 +6,17 @@ const regions = @import("common/regions.zig");
 const obj = @import("common/object.zig");
 const td_mod = @import("common/trial_deletion.zig");
 const page_set = @import("common/page_set.zig");
+const options = @import("host_options");
 
 pub const name = "perceus";
 pub const caps = .{ .cycles = true, .precise = true, .asan = true, .deferred = false };
 
-const TD = td_mod.TrialDeletion(true);
+/// Only explicitly configured non-generational Zig Perceus reserves upper
+/// header metadata for its embedding runtime. Default collectors own it.
+pub const generations_enabled = options.perceus_generations;
+pub const consumer_metadata_mask: u64 = if (generations_enabled) 0 else ~(abi.CNT_MASK | abi.COLOR_MASK | abi.BUF_BIT);
+
+const TD = td_mod.TrialDeletionWithGenerations(true, generations_enabled);
 var td = TD{};
 var cc_roots = obj.PtrStack{};
 var cc_running: bool = false;
@@ -52,7 +58,7 @@ fn growDue() bool {
     return grown >= @max(CC_MAJOR_GROWTH_MIN, cc_major_pages / CC_MAJOR_GROWTH_RATIO);
 }
 fn majorDue() bool {
-    if (cc_deferred.count == 0) return false;
+    if (!generations_enabled or cc_deferred.count == 0) return false;
     return cc_deferred.count >= @max(td_mod.CC_THRESHOLD, cc_major_traced / CC_MAJOR_TRACED_RATIO) * cc_major_mult + CC_MAJOR_HEADROOM or growDue();
 }
 fn onGrow() void {
@@ -225,10 +231,10 @@ fn releaseRoot(root: *anyopaque) bool {
 
 fn collectCycles() void {
     if (cc_running) return;
-    const major = cc_force_major or majorDue();
+    const major = generations_enabled and (cc_force_major or majorDue());
     if (cc_roots.len == 0 and !(major and cc_deferred.count != 0)) return;
     cc_running = true;
-    regions.grow_hook = onGrow; // deferred roots, which it looks for, come from a collection
+    if (generations_enabled) regions.grow_hook = onGrow; // deferred roots come from a collection
     const start = host.rt_nanos();
     // This collection's roots are cc_roots[0..n). Roots buffered while it runs are appended after
     // them and kept for the next one, in the same buffer. C moves them to a fresh buffer, which then
@@ -236,7 +242,7 @@ fn collectCycles() void {
     const roots = &cc_roots;
     const n = roots.len;
     td.traced = 0;
-    td.minor = !major;
+    td.minor = generations_enabled and !major;
     td.hit_old = false;
     td.activate();
     td.record = true;

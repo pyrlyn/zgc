@@ -33,10 +33,12 @@ pub fn build(b: *std.Build) void {
     const with_leakcheck = b.option(bool, "leakcheck", "Enable C runtime leak-check ABI hooks") orelse false;
     const with_pool = b.option(bool, "pool", "Enable pooled RT allocations") orelse false;
     const with_plain_malloc = b.option(bool, "plain-malloc", "Use malloc for tracing allocations") orelse false;
+    const with_perceus_generations = b.option(bool, "perceus-generations", "Enable generational mode in the Zig Perceus collector") orelse true;
     const options = b.addOptions();
     options.addOption(bool, "leakcheck", with_leakcheck);
     options.addOption(bool, "pool", with_pool);
     options.addOption(bool, "plain_malloc", with_plain_malloc);
+    options.addOption(bool, "perceus_generations", with_perceus_generations);
     const host_options = b.createModule(.{ .root_source_file = b.path("src/lib/host_options.zig") });
     host_options.addImport("gc_options", options.createModule());
     const leakcheck = b.createModule(.{ .root_source_file = b.path("src/lib/leakcheck.zig") });
