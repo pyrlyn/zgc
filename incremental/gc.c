@@ -247,6 +247,19 @@ static void requeue_roots(void **roots, size_t from, size_t len) {
     }
 }
 
+/* A partially completed major step may also have restored live roots in the
+ * deferred bitmap. Apply the same buffer-membership rule as requeue_roots:
+ * retain purple candidates and zero-count entries, not restored live roots. */
+static void discard_restored_deferred_roots(void) {
+    PsCursor c = {0};
+    for (void *root; (root = ps_next(&c, &cc_deferred));) {
+        if (color(root) == BLACK && ref_count(root) > 0) {
+            ps_remove(&cc_deferred, root);
+            clear_buffered(root);
+        }
+    }
+}
+
 /* Next trigger: an unfinished step resumes after CC_STEP_ROOTS more roots, otherwise the adaptive threshold. */
 static void schedule_next_step(size_t roots_left) {
     cc_trigger = roots_left ? cc_roots.len + CC_STEP_ROOTS : cc_threshold;
@@ -271,6 +284,7 @@ static void collect_step(int full) {
     size_t done = run_slices(roots.items, roots.len, full, major, start, budget, &reclaimed);
     cc_minor = 0;
     requeue_roots(roots.items, done, roots.len);
+    if (major && cc_deferred.count) discard_restored_deferred_roots();
     size_t left = roots.len - done + (major ? cc_deferred.count : 0);
     free(roots.items);
     if (!major) adapt_threshold(reclaimed);   /* the threshold paces minor steps */
