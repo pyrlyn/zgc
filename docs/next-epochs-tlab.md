@@ -1,10 +1,15 @@
 # Next step: epoch-based background cycle reclamation + TLABs
 
-Status: section 1 implemented as `--gc=epoch` (see `architecture.md` section 7); TLABs (section 2) not started. Follows `--gc=incremental` (PR "incremental cycle collector"), whose limit is that one
-trial-deletion slice is atomic and re-traces any large live graph reachable from its roots
-(`live_heap_churn`, `bigheap`: max pause stays 9-13 ms).
+Status (2026-12-04): section 1 is implemented as the `epoch` collector in this repository
+(see `architecture.md` section 7) and is the default GC in [ZKotlin](https://github.com/pyrlyn/zkotlin)
+(Polar Quest, [zkotlin#161](https://github.com/pyrlyn/zkotlin/pull/161)). TLABs (section 2) are not
+started; remaining work is tracked in [zkotlin#6](https://github.com/pyrlyn/zkotlin/issues/6).
+`--gc=incremental` remains available. Its limit is that one trial-deletion slice is atomic and
+re-traces any large live graph reachable from its roots (`live_heap_churn`, `bigheap`: historically
+max pause stayed 9-13 ms). Historical path names below (`compiler/gc/epoch/`, `NEWKOTLIN_GC`,
+`default` as the previous zkotlin default) describe the original design and have not been rewritten.
 
-## 1. Epoch-based reclamation (new implementation `compiler/gc/epoch/`, `--gc=epoch`)
+## 1. Epoch-based reclamation (`epoch/`, `--gc=epoch`)
 
 Goal: replace the stop-the-world cycle pass with a pass that runs on a background thread, so the
 mutator pauses only for short epoch boundaries (target: max pause < 1 ms on `bench/gc/micro`).
