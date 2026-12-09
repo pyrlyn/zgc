@@ -10,6 +10,9 @@
         "tests/native",
         "bench/native",
         "kxgc.h",
+        // The standalone runtime stub of gc-test-epoch-c-address-space (build.zig), so `zig build test` works
+        // from the fetched package, not only from a checkout.
+        "artifacts/c-baseline/host/kx_runtime_host.c",
         // C collectors and shared includes, so a single package pin can feed
         // both --gc-runtime=zig (src/) and --gc-runtime=c (*/gc.c, compact/caps).
         "common",
