@@ -7,3 +7,7 @@ zig-out-wasm/
 # zbmk local install and reports
 .tools/
 zbmk-out/
+
+# Obsidian: keep the shared vault settings, ignore per-user state
+.obsidian/workspace*.json
+.obsidian/cache
