@@ -206,8 +206,8 @@ pub fn build(b: *std.Build) void {
     }
 
     // The C generational collectors' list of old objects that minor garbage referenced (cc_lost): one that
-    // loses its last reference while the garbage is freed. -fno-sanitize=undefined: common/regions.inc
-    // pool_alloc adds the block size to the empty pool's null bump pointer, which a Debug build traps on.
+    // loses its last reference while the garbage is freed. A Debug build checks undefined behavior too: the
+    // first allocation from the empty region pool (common/regions.inc pool_alloc).
     if (!is_wasm) for ([_][]const u8{ "perceus", "incremental" }) |g| {
         if (only) |want| if (!std.mem.eql(u8, want, g)) continue;
         const c_lost_object = b.addExecutable(.{
@@ -218,7 +218,7 @@ pub fn build(b: *std.Build) void {
                 .link_libc = true,
             }),
         });
-        const base_flags = [_][]const u8{ "-std=gnu11", "-I.", "-fno-sanitize=undefined" };
+        const base_flags = [_][]const u8{ "-std=gnu11", "-I." };
         c_lost_object.root_module.addCSourceFiles(.{
             .files = &.{ "tests/native/c_lost_object.c", "common/standalone_host.c" },
             .flags = if (std.mem.eql(u8, g, "incremental")) &(base_flags ++ [_][]const u8{"-DZGC_TEST_INCREMENTAL"}) else &base_flags,
