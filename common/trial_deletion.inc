@@ -27,8 +27,8 @@
 // frees nothing live; what it cannot see is garbage that goes through an old object, which the
 // caller leaves to a major collection (cc_minor 0: the classic passes, over every root). The edges
 // from minor garbage to old objects stay decremented, as in a major collection, but nothing has
-// looked at those objects: they go on cc_lost, and release_lost frees the ones at zero and buffers
-// the others as possible roots.
+// looked at those objects: they go on cc_lost; buffer_lost buffers the ones that still have references
+// as possible roots before the garbage is freed, and release_lost frees the ones at zero.
 #ifndef CC_GENERATIONS
 #define CC_GENERATIONS 0
 #endif
@@ -158,11 +158,12 @@ static void release_acyclic_children(void) {
     while (cc_acyclic.len) { void *child = stack_pop(&cc_acyclic); vtab(child)->rel(child); }
 }
 #if CC_GENERATIONS
-/* After the garbage of a minor collection is freed: an object of cc_lost at zero is released through
- * the normal RC path (it is old, so nothing of this collection points to it any more), any other one is
- * a possible root. The live ones are buffered first: a release may reach them, and a buffered object is
- * not freed under this list. One at zero is reachable from none of them. */
-static void release_lost(void) {
+/* Before the garbage of a minor collection is freed: an object of cc_lost that still has references is a
+ * possible root, and buffered from here on. Freeing the garbage may release its last reference (an acyclic
+ * child or an untraced field of the garbage that holds it too): a buffered object is then left to the
+ * collector, where one that is not would be freed under this list, and release_lost would read its freed
+ * header. The ones at zero stay on cc_lost for release_lost: nothing refers to them. */
+static void buffer_lost(void) {
     size_t dead = 0;
     for (size_t i = 0; i < cc_lost.len; i++) {
         void *obj = cc_lost.items[i];
@@ -170,7 +171,14 @@ static void release_lost(void) {
         if (ref_count(obj) == 0) cc_lost.items[dead++] = obj;
         else rt_cc_possible_root(obj);
     }
-    for (size_t i = 0; i < dead; i++) { void *obj = cc_lost.items[i]; (*header(obj))++; vtab(obj)->rel(obj); }
+    cc_lost.len = dead;
+}
+/* After the garbage of a minor collection is freed: what buffer_lost left on cc_lost is at zero and released
+ * through the normal RC path (it is old, so nothing of this collection points to it any more). A release may
+ * reach the objects buffer_lost buffered: a buffered object is not freed under this list. One at zero is
+ * reachable from none of them. */
+static void release_lost(void) {
+    for (size_t i = 0; i < cc_lost.len; i++) { void *obj = cc_lost.items[i]; (*header(obj))++; vtab(obj)->rel(obj); }
     cc_lost.len = 0;
 }
 #endif

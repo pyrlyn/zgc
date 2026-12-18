@@ -136,6 +136,7 @@ outside `epoch`, the deferred-RC log calls `rt_gc_log_inc` and `rt_gc_log_dec` p
 | [`tests/native/compact.zig`](../tests/native/compact.zig) | The suite for `compact`, which keeps no statistics. |
 | `tests/native/epoch_c_address_space.c` | Drives the C `epoch` collector with page addresses above 2^47. |
 | `tests/native/incremental_c_buffer_invariants.c` | Checks the C `incremental` collector's deferred root membership. |
+| `tests/native/c_lost_object.c` | Drives a minor collection of the C `perceus` and `incremental` collectors whose garbage releases the last reference to an old object. |
 | `tests/native/runtime_host_link.zig`, `runtime_host_stub.c` | Link one `gc-libs` archive against a stub runtime. |
 | `tests/native/fallible_rc_link.c` | Calls `rt_rc_try_alloc` in the Zig plain RC archive from C. |
 | `tests/native/rt_leak_obj_stub.c` | Supplies `rt_leak_obj` for the regions unit tests. |
