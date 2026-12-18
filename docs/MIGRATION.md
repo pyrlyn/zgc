@@ -1,3 +1,10 @@
+---
+title: Migration to ZGC 0.1.0
+tags:
+  - zgc
+  - guide
+---
+
 # Migration to ZGC 0.1.0
 
 The pre-release repository used legacy language-specific names. The public source

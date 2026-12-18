@@ -1,9 +1,16 @@
+---
+title: Running the zgc benchmarks with zbmk
+tags:
+  - zgc
+  - guide
+---
+
 # Running the zgc benchmarks with zbmk
 
 The published charts at the top of the [README](../../README.md) still come from
 [`bench/workloads/run.py`](../../bench/workloads/run.py) and
 [`charts/zgc_charts.py`](charts/zgc_charts.py), measured on the Lima VM described
-in [zgc/README.md](zgc/README.md). This document is the **zbmk** path: the same
+in [[docs/benchmarks/zgc/README|zgc/README.md]]. This document is the **zbmk** path: the same
 `workloads.<config>` binaries are run by [zbmk](https://github.com/pyrlyn/zbmk)
 and the JSON report is drawn by [pyrlyn-charts](https://github.com/pyrlyn/benchcharts).
 

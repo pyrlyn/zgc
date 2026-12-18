@@ -1,3 +1,10 @@
+---
+title: Native Zig port
+tags:
+  - zgc
+  - reference
+---
+
 # Native Zig port
 
 Zig **0.17.1** (official latest 0.17 stable, 2026-11-02,
@@ -142,7 +149,7 @@ of a million live objects was a pause of 170-340 ms, whatever the budget. The po
   root stays buffered, so later decrements of it never reach the collector, and only the heap's
   growth tells. The pool calls the collector before it takes a page it has no stock for
   (`regions.grow_hook`). `perceus` (C and `src/perceus.zig`) now has minor and major collections on
-  the same idea, within the classic passes that do modify the counts: `docs/architecture.md` §5,
+  the same idea, within the classic passes that do modify the counts: [[architecture#5. Cycle collector (default)|architecture §5]],
   "Generations".
 - **Dead deferred roots.** A buffered object whose count reaches zero is left to the collector
   (`zgc.h`). In the deferred set it would wait for a major cycle, so the set is gone through
@@ -166,7 +173,7 @@ of a million live objects was a pause of 170-340 ms, whatever the budget. The po
   and halves after one that reclaimed at least half (`CC_SHRINK_RATIO`), as perceus and both C
   collectors now do too. Going back to the minimum after any productive cycle made the threshold
   oscillate (10k, 20k, 40k, 10k). It starts at 2 500 and goes below 10 000 only after a pure cycle
-  (at most 1/8 of what it traced live), as in perceus (docs/architecture.md, adaptive threshold).
+  (at most 1/8 of what it traced live), as in perceus ([[architecture#5. Cycle collector (default)|architecture]], adaptive threshold).
 - **`rt_gc_idle_step(budget_us)`** is not in `zgc.h`. It runs one step with the caller's budget
   (e.g. JS `requestIdleCallback`) and returns the roots still buffered, deferred ones included:
   idle time is when a major cycle costs the program nothing. A cycle only advances when roots

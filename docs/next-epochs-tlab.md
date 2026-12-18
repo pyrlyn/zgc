@@ -1,7 +1,14 @@
+---
+title: "Next step: epoch-based background cycle reclamation and TLABs"
+tags:
+  - zgc
+  - spec
+---
+
 # Next step: epoch-based background cycle reclamation + TLABs
 
 Status (2026-12-04): section 1 is implemented as the `epoch` collector in this repository
-(see `architecture.md` section 7) and is the default GC in [ZKotlin](https://github.com/pyrlyn/zkotlin)
+(see [[architecture#7. Epoch collector (deferred RC, background cycle collection)|architecture section 7]]) and is the default GC in [ZKotlin](https://github.com/pyrlyn/zkotlin)
 (Polar Quest, [zkotlin#161](https://github.com/pyrlyn/zkotlin/pull/161)). TLABs (section 2) are not
 started; remaining work is tracked in [zkotlin#6](https://github.com/pyrlyn/zkotlin/issues/6).
 `--gc=incremental` remains available. Its limit is that one trial-deletion slice is atomic and

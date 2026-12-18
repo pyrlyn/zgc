@@ -275,8 +275,9 @@ fn collectCycles() void {
         if (major) deferredPass(.collect);
     }
     if (major) cc_deferred.clear(); // before the garbage, some of it deferred roots, is freed
+    td.bufferLost(rt_cc_possible_root); // before the garbage is freed: its releases may reach them
     const reclaimed = freeGarbage();
-    td.releaseLost(rt_cc_possible_root);
+    td.releaseLost();
     const late = roots.len - n;
     @memmove(roots.items[0..late], roots.items[n..roots.len]);
     roots.len = late;

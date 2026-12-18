@@ -61,7 +61,7 @@ static inline void *pool_alloc(Pool *pl, int64_t size) {
     void *p = pl->free_list[cls];
     if (p) { pl->free_list[cls] = *(void **)p; return p; }
     size_t bytes = cls << RT_SIZE_CLASS_SHIFT;
-    if (pl->ptr + bytes > pl->end) {
+    if (!pl->ptr || (size_t)(pl->end - pl->ptr) < bytes) {   /* no slab yet, or no room: never ptr + bytes */
         if (pl->grow) {
             pl->grow();
             if ((p = pl->free_list[cls])) { pl->free_list[cls] = *(void **)p; return p; }

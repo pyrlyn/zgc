@@ -1,0 +1,9 @@
+{
+  "useMarkdownLinks": false,
+  "newLinkFormat": "shortest",
+  "newFileLocation": "folder",
+  "newFileFolderPath": "docs",
+  "attachmentFolderPath": "docs/assets",
+  "alwaysUpdateLinks": true,
+  "userIgnoreFilters": ["zig-out/", ".zig-cache/", "zig-out-wasm/", ".zig-0.17.1/", "coverage/", ".tools/", "zbmk-out/"]
+}
