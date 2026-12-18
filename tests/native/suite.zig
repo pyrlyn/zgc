@@ -272,6 +272,28 @@ fn embeddedPerceusMetadata() void {
     }
 }
 
+var opt_vt_freed: usize = 0;
+fn optVtFree(p: ?*anyopaque) callconv(.c) void {
+    opt_vt_freed += 1;
+    gc.rt_free_trace(p, @sizeOf(Obj));
+}
+var opt_vt: abi.VTab = .{ .rel = null, .trav = null, .relo = null, .freemem = optVtFree, .cyclic = @ptrFromInt(1) };
+
+fn deferredNullSafety() void {
+    if (!gc.caps.deferred) return;
+    // Null write barrier must be a no-op, not log address 0.
+    gc.rt_gc_write_barrier(null);
+    gc.rt_gc_collect();
+
+    // Optional VTab callbacks (trav == null, relo == null) must not panic in freeReturned.
+    opt_vt_freed = 0;
+    const o: *Obj = @ptrCast(@alignCast(gc.rt_alloc_trace(@sizeOf(Obj)).?));
+    o.* = .{ .hdr = 1, .vt = &opt_vt, .next = null, .val = 7 };
+    gc.rt_gc_log_dec(o);
+    gc.rt_gc_collect();
+    check(opt_vt_freed == 1, "epoch frees object with null optional trav/relo callbacks");
+}
+
 fn apiDeferred() void {
     if (!gc.caps.deferred) return;
     gc.rt_gc_collect();
@@ -1253,6 +1275,7 @@ pub fn main() u8 {
     poolCompaction();
     if (gc.caps.deferred) {
         apiDeferred();
+        deferredNullSafety();
         deferredSizes();
         deferredLostEdge();
         deferredPacedFree();

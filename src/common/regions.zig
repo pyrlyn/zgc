@@ -21,8 +21,10 @@ const std = @import("std");
 const builtin = @import("builtin");
 const c_std = std.c;
 extern "c" fn fdopen(fd: c_int, mode: [*:0]const u8) ?*c_std.FILE;
+var err_stream: ?*c_std.FILE = null;
 fn errStream() ?*c_std.FILE {
-    return fdopen(2, "w");
+    if (err_stream == null) err_stream = fdopen(2, "w");
+    return err_stream;
 }
 const abi = @import("zgc");
 const host = @import("host");
@@ -551,17 +553,18 @@ pub fn rtTryAlloc(size: i64) ?*anyopaque {
 }
 
 pub fn rtFree(p: ?*anyopaque, size: i64) void {
+    const q = p orelse return;
     if (RT_LEAKCHECK) {
         leak.add(-1);
         counters.free[RG_INDEX_RC] += 1;
-        host.free(rgRaw(p.?, RG_RC));
+        host.free(rgRaw(q, RG_RC));
         return;
     }
     if (comptime rc_pooled) {
-        if (p) |q| rc_pool.free(q, size);
+        rc_pool.free(q, size);
         return;
     }
-    host.free(p);
+    host.free(q);
 }
 
 pub inline fn rtAllocTrace(size: i64) *anyopaque {
@@ -580,18 +583,19 @@ pub inline fn rtAllocTrace(size: i64) *anyopaque {
 }
 
 pub inline fn rtFreeTrace(p: ?*anyopaque, size: i64) void {
+    const q = p orelse return;
     if (RT_LEAKCHECK) {
         leak.add(-1);
         counters.free[RG_INDEX_TRACE] += 1;
         malloc_live -= @intCast(size);
-        host.free(rgRaw(p.?, RG_TRACE));
+        host.free(rgRaw(q, RG_TRACE));
         return;
     }
     if (RT_PLAIN_MALLOC) {
         malloc_live -= @intCast(size);
-        return host.free(p);
+        return host.free(q);
     }
-    if (p) |q| trace_pool.free(q, size);
+    trace_pool.free(q, size);
 }
 
 /// Collector metadata from the tracing region (the root-buffer, deferred and cycle-set bitmap pages of
@@ -777,4 +781,16 @@ test "region tags and visit accounting" {
     try std.testing.expect(rgIsTrace(t) and !rgIsTrace(r));
     host.free(rgRaw(t, RG_TRACE));
     host.free(rgRaw(r, RG_RC));
+}
+
+test "rtFree and rtFreeTrace ignore null pointers" {
+    const before = counters;
+    const live_before = zgc_test_leak_live;
+    const malloc_before = malloc_live;
+    rtFree(null, 64);
+    rtFreeTrace(null, 64);
+    try std.testing.expectEqualDeep(before, counters);
+    try std.testing.expectEqual(live_before, zgc_test_leak_live);
+    try std.testing.expectEqual(malloc_before, malloc_live);
+    try std.testing.expectEqual(errStream(), errStream());
 }

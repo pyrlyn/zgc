@@ -544,6 +544,103 @@ fn thresholdGrowth() void {
     check(objs_freed == f0 + @as(i64, @intCast(n)), "big ring collected");
 }
 
+/// Two cyclic garbage objects sharing an owned resource whose final release in relo
+/// sends rt_gc_root_hint to the first garbage object. All relo hooks (and acyclic
+/// child releases) must run before any garbage object's freemem, otherwise the pool
+/// free-list link written into the freed object's header looks like a non-zero refcount
+/// and rt_gc_root_hint corrupts the free list and re-buffers freed memory.
+const SharedBox = struct {
+    rc: u32,
+    holder: *SharedNode,
+};
+var shared_box_obj_vt: abi.VTab = undefined;
+var shared_box_relo_runs: u32 = 0;
+const SharedNode = extern struct {
+    hdr: u64,
+    vt: *const abi.VTab,
+    next: ?*SharedNode,
+    box: ?*SharedBox,
+};
+var shared_nodes_live: i64 = 0;
+fn sharedNodeTrav(p: ?*anyopaque, visit: ?abi.VisitFn) callconv(.c) void {
+    const n: *SharedNode = @ptrCast(@alignCast(p));
+    visit.?(n.next);
+}
+fn sharedNodeRelo(p: ?*anyopaque) callconv(.c) void {
+    const n: *SharedNode = @ptrCast(@alignCast(p));
+    shared_box_relo_runs += 1;
+    if (n.box) |box| {
+        n.box = null;
+        box.rc -= 1;
+        if (box.rc == 0) {
+            gc.rt_gc_root_hint(box.holder);
+        }
+    }
+}
+fn sharedNodeFree(p: ?*anyopaque) callconv(.c) void {
+    shared_nodes_live -= 1;
+    gc.rt_free_trace(p, @sizeOf(SharedNode));
+}
+fn sharedNodeRel(p: ?*anyopaque) callconv(.c) void {
+    const n: *SharedNode = @ptrCast(@alignCast(p orelse return));
+    const c1 = n.hdr -% 1;
+    if (c1 & abi.CNT_MASK != 0) {
+        if (c1 & abi.BUF_BIT != 0) {
+            n.hdr = c1 | abi.COLOR_MASK;
+            return;
+        }
+        n.hdr = c1;
+        gc.rt_cc_possible_root(n);
+        return;
+    }
+    n.hdr = c1;
+    sharedNodeRel(n.next);
+    sharedNodeRelo(n);
+    if (n.hdr & abi.BUF_BIT != 0) {
+        n.hdr &= ~abi.COLOR_MASK;
+        return;
+    }
+    sharedNodeFree(n);
+}
+fn reloBeforeFreemem() void {
+    shared_box_obj_vt = .{
+        .rel = sharedNodeRel,
+        .trav = sharedNodeTrav,
+        .relo = sharedNodeRelo,
+        .freemem = sharedNodeFree,
+        .cyclic = @ptrFromInt(1),
+    };
+    shared_box_relo_runs = 0;
+    shared_nodes_live = 0;
+    const a: *SharedNode = @ptrCast(@alignCast(gc.rt_alloc_trace(@sizeOf(SharedNode)).?));
+    const b: *SharedNode = @ptrCast(@alignCast(gc.rt_alloc_trace(@sizeOf(SharedNode)).?));
+    // Seed the pool free list AFTER allocating a and b so freeing the first garbage node
+    // writes a non-zero next pointer (seed) into its header word.
+    const seed: *SharedNode = @ptrCast(@alignCast(gc.rt_alloc_trace(@sizeOf(SharedNode)).?));
+    gc.rt_free_trace(seed, @sizeOf(SharedNode));
+    shared_nodes_live = 2;
+    var box = SharedBox{ .rc = 2, .holder = a };
+    a.* = .{ .hdr = 2, .vt = &shared_box_obj_vt, .next = b, .box = &box };
+    b.* = .{ .hdr = 1, .vt = &shared_box_obj_vt, .next = a, .box = &box };
+
+    sharedNodeRel(a);
+    collect();
+    check(shared_box_relo_runs == 2, "relo ran for both garbage cycle members");
+    check(shared_nodes_live == 0, "both garbage cycle members freed");
+    check(gc.debugBuffered() == 0, "root hint during relo did not re-buffer freed garbage");
+
+    // Re-allocate three blocks from the same size class to verify the pool free list is intact.
+    const p1: *SharedNode = @ptrCast(@alignCast(gc.rt_alloc_trace(@sizeOf(SharedNode)).?));
+    const p2: *SharedNode = @ptrCast(@alignCast(gc.rt_alloc_trace(@sizeOf(SharedNode)).?));
+    const p3: *SharedNode = @ptrCast(@alignCast(gc.rt_alloc_trace(@sizeOf(SharedNode)).?));
+    p1.hdr = 1;
+    p2.hdr = 2;
+    p3.hdr = 3;
+    gc.rt_free_trace(p3, @sizeOf(SharedNode));
+    gc.rt_free_trace(p2, @sizeOf(SharedNode));
+    gc.rt_free_trace(p1, @sizeOf(SharedNode));
+}
+
 pub fn main() u8 {
     std.debug.print("gc={s}\n", .{std.mem.span(gc.rt_gc_name())});
     traversal(4096);
@@ -559,6 +656,7 @@ pub fn main() u8 {
     manyRoots();
     noCollectWhileDraining();
     thresholdGrowth();
+    reloBeforeFreemem();
     collect();
     check(objs_live == 0 and pays_live == 0, "every object freed");
     if (fails != 0) {
