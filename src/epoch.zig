@@ -1070,7 +1070,6 @@ const Members = struct {
     }
 };
 
-
 /// A batch chunk whose sets are all tested: its members still in it (each freed by its set) go to
 /// the mutator, packed to the front; a chunk left with few of them is copied into the open one.
 fn handChunk(c: *RetChunk) void {
@@ -2066,7 +2065,7 @@ fn freeHeld(all: bool) void {
         const p = m_held.at(i).?;
         const seq: u64 = @intFromPtr(m_held.at(i + 1));
         if (all or seq <= m_applied) {
-            obj.vtab(p).freemem.?(p);
+            if (obj.vtab(p).freemem) |f| f(p);
         } else {
             m_held.set(k, p);
             m_held.set(k + 1, m_held.at(i + 1));
@@ -2081,12 +2080,12 @@ inline fn freeReturned(p: *anyopaque, tm: *c_int) void {
     // C free_returned: one vtab load, unconditional trav/relo/freemem calls.
     const vt = obj.vtab(p);
     tm.* = abi.TRAV_FREE;
-    vt.trav.?(p, mutReleaseChild);
+    if (vt.trav) |trav| trav(p, mutReleaseChild);
     tm.* = abi.TRAV_SCAN;
     host.rt_relo_owner = 0;
-    vt.relo.?(p);
+    if (vt.relo) |relo| relo(p);
     if (host.rt_relo_owner == 0) {
-        vt.freemem.?(p);
+        if (vt.freemem) |f| f(p);
         return;
     }
     // Was leaked before: the owner's memory is held until every log that may still name it is
@@ -2187,7 +2186,7 @@ pub inline fn logDec(p: ?*anyopaque) void {
     if (p) |q| logOp(@intFromPtr(q) | OP_DEC);
 }
 pub inline fn writeBarrier(o: ?*anyopaque) void {
-    logOp(@intFromPtr(o) | OP_MOD);
+    if (o) |q| logOp(@intFromPtr(q) | OP_MOD);
 }
 
 /// C: ZGC_TARGET_PAUSE_US defaults to 3000. A boundary here aims at 1 ms.

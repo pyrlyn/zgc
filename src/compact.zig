@@ -152,7 +152,7 @@ noinline fn collect() void {
             k += 1;
         } else {
             f.* &= ~BUF;
-            if (f.* & COLOR == BLACK and count(o).* == 0) vtab(o).freemem.?(o);
+            if (f.* & COLOR == BLACK and count(o).* == 0) if (vtab(o).freemem) |fm| fm(o);
         }
     }
     // MarkGray, breadth first: the roots and all they reach through cyclic references become the gray set
@@ -190,24 +190,25 @@ noinline fn collect() void {
         }
     }
     host.rt_trav_mode = abi.TRAV_SCAN;
-    // Free the garbage, each object after its relo, then release the acyclic children. These releases never reach
-    // garbage: no live object refers to it, and a collection reports a dying reference to its holder with a root
-    // hint, a no-op at a count of zero, while a relo disowns every collection of its object before the object is
-    // freed. A release may free a live object of S, so [g, s) is skipped, and may buffer new roots, appended at
-    // [end, len).
+    // Release acyclic children and run every garbage object's relo before freeing any garbage object's memory:
+    // freeing an object writes the pool free-list pointer over its header, so a later relo or acyclic release
+    // calling rt_gc_root_hint on an already-freed cycle member would read a non-zero count and corrupt the free
+    // list. A release may free a live object of S, so [g, s) is skipped, and may buffer new roots at [end, len).
     const end = len;
-    i = 0;
-    while (true) : (i += 1) {
-        if (i == g) i = s;
-        if (i == end) break;
+    i = s;
+    while (i < end) : (i += 1) {
         const o = buf.?[i];
-        const vt = vtab(o);
-        if (vt.cyclic == null) {
-            if (vt.rel) |rel| rel(o);
-        } else {
-            if (vt.relo) |relo| relo(o);
-            vt.freemem.?(o);
-        }
+        if (vtab(o).rel) |rel| rel(o);
+    }
+    i = 0;
+    while (i < g) : (i += 1) {
+        const o = buf.?[i];
+        if (vtab(o).relo) |relo| relo(o);
+    }
+    i = 0;
+    while (i < g) : (i += 1) {
+        const o = buf.?[i];
+        if (vtab(o).freemem) |fm| fm(o);
     }
     // The new roots become the buffer.
     const m = len - end;
@@ -280,7 +281,7 @@ pub export fn rt_cc_dead(p: ?*anyopaque) void {
     const o = p orelse return;
     const f = flags(o);
     f.* &= ~COLOR;
-    if (f.* & BUF == 0) vtab(o).freemem.?(o);
+    if (f.* & BUF == 0) if (vtab(o).freemem) |fm| fm(o);
 }
 pub export fn rt_gc_root_hint(p: ?*anyopaque) void {
     const o = p orelse return;
