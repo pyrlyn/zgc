@@ -79,6 +79,7 @@ zig build test -Dleakcheck          # region tags, counters, traversal validatio
 zig build test -Dpool               # pool the RC region natively
 zig build test -Dplain-malloc       # malloc for the tracing region (and RC on wasm)
 zig build gc-libs                   # libgc-{epoch,perceus,incremental,compact,rc}.a
+zig build gc-libs -Dgc-lib-optimize=small  # opt-in size-optimized static archives; default remains fast
 zig build gc-bc                     # libgc-*.bc for --target=js
 zig build --release=fast
 ./zig-out/bin/gc-ops-perceus 4000000

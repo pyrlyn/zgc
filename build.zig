@@ -98,7 +98,7 @@ pub fn build(b: *std.Build) void {
     });
     host_fast.addImport("host_options", host_options);
 
-    const lib_opt: std.builtin.Optimize = .fast;
+    const lib_opt = b.option(std.builtin.Optimize, "gc-lib-optimize", "Optimize consumer static GC archives (default: fast)") orelse .fast;
     // The gc-bc bitcode (--target=js) is ReleaseSmall: JS size matters there, and the collector's hot helpers are
     // `inline fn`, so it runs as fast as ReleaseFast.
     const bc_opt: std.builtin.Optimize = .small;
@@ -111,6 +111,15 @@ pub fn build(b: *std.Build) void {
     });
     zgc_lib.addImport("host_options", host_options);
     runtime_host_lib.addImport("host_options", host_options);
+    // Keep the existing runtime-host optimization for gc-bc even when static
+    // archives opt into a different profile.
+    const runtime_host_bc = if (lib_opt == .fast) runtime_host_lib else b.createModule(.{
+        .root_source_file = b.path("src/runtime_host.zig"),
+        .target = target,
+        .optimize = .fast,
+        .link_libc = true,
+    });
+    runtime_host_bc.addImport("host_options", host_options);
 
     // wasm32-wasi (Node/Bun/Deno/browser via scripts/wasm/run.mjs) is single-threaded: no pthreads,
     // so `epoch` (background collector threads) is not built there.
@@ -338,7 +347,7 @@ pub fn build(b: *std.Build) void {
             .link_libc = true,
         });
         bc_mod.addImport("zgc", zgc_lib);
-        bc_mod.addImport("host", runtime_host_lib);
+        bc_mod.addImport("host", runtime_host_bc);
         bc_mod.addImport("leakcheck", leakcheck);
         bc_mod.addImport("host_options", host_options);
         const bc_lib = b.addLibrary(.{ .name = b.fmt("gc-{s}-bc", .{g}), .linkage = .static, .root_module = bc_mod });

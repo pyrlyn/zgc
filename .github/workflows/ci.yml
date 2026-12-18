@@ -40,6 +40,8 @@ jobs:
       - run: zig build test -Dgc=perceus -Dperceus-generations=false -Dleakcheck --summary all
       - run: zig build test -Dgc=perceus -Dperceus-generations=false -Dpool --summary all
       - run: zig build test -Dgc=perceus -Dperceus-generations=false -Dplain-malloc --summary all
+      - run: zig build test -Dgc=perceus -Dperceus-generations=false -Doptimize=small -Dgc-lib-optimize=small --summary all
+      - run: zig build gc-libs -Dgc=perceus -Dperceus-generations=false -Dgc-lib-optimize=small -Dtarget=wasm32-wasi -Dpool=true --summary all
       - name: Cancel whole run on failure
         if: failure()
         shell: bash
