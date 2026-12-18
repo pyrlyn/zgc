@@ -127,11 +127,13 @@ fn markRoots(roots: *obj.PtrStack, n: usize) usize {
     while (i < n) : (i += 1) {
         const root = roots.at(i).?;
         if (obj.color(root) == obj.PURPLE and obj.refCount(root) > 0) {
-            if (td.minor and td_mod.isOld(root)) {
+            if (generations_enabled and td.minor and td_mod.isOld(root)) {
                 deferRoot(root); // stays buffered
                 continue;
             }
-            @call(.always_inline, TD.markGray, .{ &td, root }); // see deferredPass
+            if (generations_enabled) {
+                @call(.always_inline, TD.markGray, .{ &td, root }); // see deferredPass
+            } else td.markGray(root);
             roots.set(kept, root);
             kept += 1;
         } else {
@@ -220,7 +222,7 @@ inline fn freeGarbageObject(g: *anyopaque) void {
 /// A live root of a minor collection that reached an old object goes to `cc_deferred` (scanBlack made it
 /// old) and keeps its buffered bit; any other root lets go of it. Returns whether the root stays buffered.
 fn releaseRoot(root: *anyopaque) bool {
-    if (td.hit_old and obj.color(root) == obj.BLACK) {
+    if (generations_enabled and td.hit_old and obj.color(root) == obj.BLACK) {
         obj.setColor(root, obj.PURPLE);
         deferRoot(root);
         return true;
@@ -258,11 +260,17 @@ fn collectCycles() void {
         if (major) deferredPass(.release);
         td.collectGray();
     } else {
-        while (i < kept) : (i += 1) @call(.always_inline, TD.scan, .{ &td, roots.at(i).? });
+        while (i < kept) : (i += 1) {
+            const root = roots.at(i).?;
+            if (generations_enabled) @call(.always_inline, TD.scan, .{ &td, root }) else td.scan(root);
+        }
         if (major) deferredPass(.scan);
         i = 0;
         while (i < kept) : (i += 1) {
-            if (!releaseRoot(roots.at(i).?)) @call(.always_inline, TD.collectWhite, .{ &td, roots.at(i).? });
+            const root = roots.at(i).?;
+            if (!releaseRoot(root)) {
+                if (generations_enabled) @call(.always_inline, TD.collectWhite, .{ &td, root }) else td.collectWhite(root);
+            }
         }
         if (major) deferredPass(.collect);
     }
@@ -297,9 +305,13 @@ fn collectCycles() void {
 
 pub export fn rt_gc_collect() void {
     if (cc_running) return;
-    cc_force_major = true;
-    while (cc_roots.len != 0 or cc_deferred.count != 0) collectCycles();
-    cc_force_major = false;
+    if (generations_enabled) {
+        cc_force_major = true;
+        while (cc_roots.len != 0 or cc_deferred.count != 0) collectCycles();
+        cc_force_major = false;
+    } else {
+        while (cc_roots.len != 0) collectCycles();
+    }
 }
 pub export fn rt_gc_name() [*:0]const u8 {
     return "perceus";
