@@ -1,3 +1,10 @@
+---
+title: "zgc memory management: architecture"
+tags:
+  - zgc
+  - architecture
+---
+
 # zgc memory management: architecture
 
 This document explains the portable ZGC object, ownership and collection protocol.
@@ -202,8 +209,7 @@ may never get a decrement. Collect-white takes over the elements of a collection
 
 This section describes `incremental/gc.c`. The Zig port (`src/incremental.zig`) is another algorithm:
 it never modifies the counts, runs between any two objects of its work and validates candidates in
-batches, so a step does not grow with the live graph. See `docs/zig-port.md`, "incremental: interleaved
-trial deletion".
+batches, so a step does not grow with the live graph. See [[zig-port#incremental: interleaved trial deletion]].
 
 `incremental` processes the root buffer in slices of 64 roots; trial deletion is correct for any subset
 of candidate roots. After each slice it checks the time budget (`ZGC_BUDGET_US`, default 500 us). Left
@@ -269,7 +275,7 @@ two returned objects per call. If the collector is more than `ZGC_MAX_QUEUED` lo
 by default, starting at 4; 256 KiB each), the boundary waits (back-pressure); that wait is counted as a pause.
 The Zig port (`src/epoch.zig`) targets a 1 ms pause, frees for a quarter of it and waits for at most 2/5 of it,
 and its collector applies queued logs in the middle of a detection or a cascade (8192-entry logs, 64 KiB):
-see `docs/zig-port.md`, "epoch: pauses, returned objects, slabs".
+see [[zig-port#epoch: pauses, returned objects, slabs]].
 
 The collector, per log: applies all increments, then all decrements (single mutator, so no count drops to
 zero early), marking each touched object dirty; count zero frees the object (its traced children are
@@ -279,7 +285,7 @@ each set gets the Sigma test (sum of member counts equals the member-to-member e
 detection form one batch (one allocation), validated once a log handed over after the detection has been
 applied: the Delta test (no member dirty). Passing sets are freed, failing members are re-buffered.
 The Zig port counts Sigma while CollectWhite builds each set and credits references from a newer set of
-the same detection into an older one (validated newest first); see [`zig-port.md`](zig-port.md).
+the same detection into an older one (validated newest first); see [[zig-port]].
 
 The order matters. A candidate can be a live object: the trace counts an edge the mutator stored after the
 last applied log, and the object looks white. Sigma reads current fields but counts as of the
@@ -373,5 +379,5 @@ The unit test `gc_unit.c`
 - `zig build test`: native collector and ABI tests for every implementation.
 - `bench/perf/check.sh`: standalone C reference checks and native Zig tests.
 - `bench/workloads/`: standalone workloads; results and methodology in
-  [the benchmark documentation](benchmarks/zgc/README.md).
+  [[docs/benchmarks/zgc/README|the benchmark documentation]].
 - Language-specific integration suites are owned by consuming runtimes.

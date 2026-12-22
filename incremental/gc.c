@@ -188,6 +188,7 @@ static size_t collect_slice(void **roots, size_t n, int with_set) {
     size_t kept = mark_roots(roots, n);
     if (with_set) mark_deferred();
     scan_and_collect_roots(roots, kept, with_set);
+    buffer_lost();   /* before the garbage is freed: its releases may reach them */
     size_t freed = free_garbage();
     release_lost();
     return freed;

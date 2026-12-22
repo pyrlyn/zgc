@@ -1,3 +1,10 @@
+---
+title: "Proposal: per-epoch nursery with bump allocation"
+tags:
+  - zgc
+  - research
+---
+
 # Proposal: per-epoch nursery with bump allocation (not prototyped)
 
 Measurements on `gc-epoch-smooth` (bench/results/gc-epoch-smooth/): peak RSS of the epoch GC is the live

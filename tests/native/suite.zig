@@ -821,6 +821,115 @@ fn layoutCollect() void {
     check(lnode_hooks == 0, "layout: no trav/relo/freemem calls");
 }
 
+/// perceus generations: a minor collection leaves the edges from its garbage to old objects decremented and
+/// puts those objects on a list it goes through after the garbage is freed. An old object that the garbage
+/// also holds through an acyclic child (or an untraced field) loses its last reference while the garbage is
+/// freed: it must not be freed under that list.
+const GNode = extern struct { hdr: u64, vt: *abi.VTab, a: ?*GNode, b: ?*GNode, box: ?*GBox, pad: [8]u64 };
+const GBox = extern struct { hdr: u64, vt: *abi.VTab, ref: ?*GNode };
+var gnode_freed: usize = 0;
+var gnode_old: ?*GNode = null;
+var gnode_old_freed: usize = 0;
+fn gnodeFree(p: ?*anyopaque) callconv(.c) void {
+    gnode_freed += 1;
+    if (p == @as(?*anyopaque, @ptrCast(gnode_old))) gnode_old_freed += 1;
+    gc.rt_free_trace(p, @sizeOf(GNode));
+}
+fn gnodeTrav(p: ?*anyopaque, f: ?abi.VisitFn) callconv(.c) void {
+    const n: *GNode = @ptrCast(@alignCast(p));
+    f.?(n.a);
+    f.?(n.b);
+    f.?(n.box);
+}
+fn gnodeRelo(_: ?*anyopaque) callconv(.c) void {}
+/// What generated code does (zgc.h): a decrement to a non-zero count reports a possible root unless the
+/// object is buffered; at zero the fields are released and the object freed, or left black if buffered.
+fn gnodeRel(p: ?*anyopaque) callconv(.c) void {
+    const o: *GNode = @ptrCast(@alignCast(p orelse return));
+    const c1 = o.hdr -% 1;
+    if (c1 & abi.CNT_MASK != 0) {
+        if (c1 & abi.BUF_BIT != 0) {
+            o.hdr = c1 | abi.COLOR_MASK;
+            return;
+        }
+        o.hdr = c1;
+        gc.rt_cc_possible_root(p);
+        return;
+    }
+    o.hdr = c1;
+    gnodeRel(o.a);
+    gnodeRel(o.b);
+    gboxRel(o.box);
+    if (o.hdr & abi.BUF_BIT != 0) {
+        o.hdr &= ~abi.COLOR_MASK;
+        return;
+    }
+    gnodeFree(p);
+}
+fn gboxRel(p: ?*anyopaque) callconv(.c) void {
+    const b: *GBox = @ptrCast(@alignCast(p orelse return));
+    b.hdr -= 1;
+    if (b.hdr != 0) return;
+    gnodeRel(b.ref);
+    gc.rt_free(p, @sizeOf(GBox));
+}
+var gnode_vt: abi.VTab = .{ .rel = gnodeRel, .trav = gnodeTrav, .relo = gnodeRelo, .freemem = gnodeFree, .cyclic = @ptrFromInt(1) };
+var gbox_vt: abi.VTab = .{ .rel = gboxRel, .trav = null, .relo = null, .freemem = null, .cyclic = null };
+fn gnodeNew() *GNode {
+    const n: *GNode = @ptrCast(@alignCast(gc.rt_alloc_trace(@sizeOf(GNode)).?));
+    n.* = .{ .hdr = 1, .vt = &gnode_vt, .a = null, .b = null, .box = null, .pad = @splat(0) };
+    return n;
+}
+fn minorLostObject() void {
+    if (comptime !(@hasDecl(gc, "generations_enabled") and gc.generations_enabled)) return;
+    gc.rt_gc_collect();
+    // A major collection finds `old` live: it is old from then on, unbuffered, with one reference.
+    const old = gnodeNew();
+    old.hdr += 1;
+    gnodeRel(old);
+    gc.rt_gc_collect();
+    check(gc.debugRefCount(old) == 1 and !gc.debugIsBuffered(old), "lost object: old object left unbuffered");
+    // Young garbage g (a self cycle) holds old twice: in a traced field, which takes the reference held
+    // here, and through an acyclic box.
+    const g = gnodeNew();
+    g.a = g;
+    g.hdr += 1;
+    g.b = old;
+    const box: *GBox = @ptrCast(@alignCast(gc.rt_alloc(@sizeOf(GBox)).?));
+    box.* = .{ .hdr = 1, .vt = &gbox_vt, .ref = old };
+    old.hdr += 1;
+    g.box = box;
+    gnode_old = old;
+    gnode_old_freed = 0;
+    gnode_freed = 0;
+    gnodeRel(g);
+    // rt_gc_collect runs major collections only: garbage self cycles fill the root buffer until the
+    // threshold starts a minor one.
+    var fillers: usize = 0;
+    while (gnode_freed == 0 and fillers < 1 << 19) : (fillers += 1) {
+        const f = gnodeNew();
+        f.a = f;
+        f.hdr += 1;
+        gnodeRel(f);
+    }
+    check(gnode_freed != 0, "lost object: a minor collection freed the young garbage");
+    // Freed and still named in the root buffer, it would be traced as an object by the next collection.
+    const freed_as_root = gnode_old_freed != 0 and gc.debugRootsLen() != 0;
+    check(!freed_as_root, "lost object: not buffered as a possible root after it was freed");
+    if (freed_as_root) return;
+    gc.rt_gc_collect();
+    check(gnode_old_freed == 1, "lost object: freed exactly once");
+    check(gnode_freed == fillers + 2, "lost object: the garbage and the old object are freed, each once");
+    gnode_old = null;
+    // The pool's free list of this size class is intact.
+    var again: [4]*GNode = undefined;
+    for (&again) |*n| n.* = gnodeNew();
+    for (again, 0..) |n, i| {
+        for (again[i + 1 ..]) |m| check(n != m, "lost object: no block handed out twice");
+    }
+    for (again) |n| gc.rt_free_trace(n, @sizeOf(GNode));
+}
+
 fn onePass() void {
     if (!std.mem.eql(u8, std.mem.span(gc.rt_gc_name()), "incremental")) return;
     if (@hasDecl(gc, "debugSetBudgetUs")) gc.debugSetBudgetUs(0);
@@ -1307,6 +1416,7 @@ pub fn main() u8 {
             steppedStress(17, 3000, 300_000);
             steppedStress(1000, 3000, 300_000);
         }
+        if (std.mem.eql(u8, gname, "perceus")) minorLostObject();
     }
     var st: abi.Stats = undefined;
     gc.rt_gc_stats(&st);

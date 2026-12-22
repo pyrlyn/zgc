@@ -111,6 +111,7 @@ The memory manager is a separate, replaceable component. The consumer runtime an
 
 Full description (object layout, RC + Perceus, regions, cycle collector, ownership rules):
 [`docs/architecture.md`](docs/architecture.md).
+All documentation, as an Obsidian vault: [`docs/Home.md`](docs/Home.md).
 
 ## Native Zig port (in progress)
 

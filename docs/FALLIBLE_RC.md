@@ -1,3 +1,10 @@
+---
+title: Optional fallible allocation for plain Zig RC
+tags:
+  - zgc
+  - reference
+---
+
 # Optional fallible allocation for plain Zig RC
 
 `rt_rc_try_alloc(int64_t size)` is an additive opt-in C ABI symbol in

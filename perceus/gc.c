@@ -165,6 +165,7 @@ static void collect_cycles(void) {
         for (void *r; (r = ps_next(&c, &cc_deferred));) { clear_buffered(r); collect_white(r); }
         ps_clear(&cc_deferred);   /* before the garbage, some of it deferred roots, is freed */
     }
+    buffer_lost();   /* before the garbage is freed: its releases may reach them */
     size_t reclaimed = free_garbage();
     release_lost();
     free(roots.items);

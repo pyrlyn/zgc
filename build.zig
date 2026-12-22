@@ -205,6 +205,30 @@ pub fn build(b: *std.Build) void {
         test_step.dependOn(&run_incremental_c_invariants.step);
     }
 
+    // The C generational collectors' list of old objects that minor garbage referenced (cc_lost): one that
+    // loses its last reference while the garbage is freed. A Debug build checks undefined behavior too: the
+    // first allocation from the empty region pool (common/regions.inc pool_alloc).
+    if (!is_wasm) for ([_][]const u8{ "perceus", "incremental" }) |g| {
+        if (only) |want| if (!std.mem.eql(u8, want, g)) continue;
+        const c_lost_object = b.addExecutable(.{
+            .name = b.fmt("gc-test-{s}-c-lost-object", .{g}),
+            .root_module = b.createModule(.{
+                .target = target,
+                .optimize = optimize,
+                .link_libc = true,
+            }),
+        });
+        const base_flags = [_][]const u8{ "-std=gnu11", "-I." };
+        c_lost_object.root_module.addCSourceFiles(.{
+            .files = &.{ "tests/native/c_lost_object.c", "common/standalone_host.c" },
+            .flags = if (std.mem.eql(u8, g, "incremental")) &(base_flags ++ [_][]const u8{"-DZGC_TEST_INCREMENTAL"}) else &base_flags,
+        });
+        c_lost_object.root_module.addIncludePath(b.path("."));
+        const run_c_lost_object = b.addRunArtifact(c_lost_object);
+        run_c_lost_object.has_side_effects = true;
+        test_step.dependOn(&run_c_lost_object.step);
+    };
+
     var first_lib: ?*std.Build.Step.Compile = null;
 
     for (all_gcs) |g| {

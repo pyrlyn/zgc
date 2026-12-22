@@ -72,8 +72,8 @@ pub fn nextThreshold(threshold: usize, traced: usize, reclaimed: usize) usize {
 /// Generations (`common/trial_deletion.inc`, CC_GENERATIONS): an object scanBlack restored is old. A minor
 /// collection (`minor`) stops at objects that were old when it started: markGray decrements the edge to
 /// one without going into it, scanBlack restores the edge without going into it. Edges from minor garbage
-/// to old objects stay decremented; those objects go on `lost`, and releaseLost frees the ones at zero
-/// and buffers the others as possible roots. perceus.zig defers the old roots, and the live roots of a
+/// to old objects stay decremented; those objects go on `lost`: bufferLost buffers the ones that still
+/// have references as possible roots before the garbage is freed, and releaseLost frees the ones at zero. perceus.zig defers the old roots, and the live roots of a
 /// minor collection that reached an old object, to a major one (`minor` false: the classic passes).
 pub const OLD_BIT: u64 = 1 << 35;
 /// On `lost` (header bits 35-63 belong to the collector).
@@ -306,11 +306,12 @@ pub fn TrialDeletionWithGenerations(comptime claim_skips_buffered: bool, comptim
             self.lost.push(ch);
         }
 
-        /// After the garbage of a minor collection is freed: an object of `lost` at zero is released through
-        /// the normal RC path (it is old, so nothing of this collection points to it any more), any other one
-        /// is a possible root. The live ones are buffered first: a release may reach them, and a buffered
-        /// object is not freed under this list. One at zero is reachable from none of them.
-        pub fn releaseLost(self: *Self, possible_root: *const fn (?*anyopaque) callconv(.c) void) void {
+        /// Before the garbage of a minor collection is freed: an object of `lost` that still has references
+        /// is a possible root, and buffered from here on. Freeing the garbage may release its last reference
+        /// (an acyclic child or an untraced field of the garbage that holds it too): a buffered object is then
+        /// left to the collector, where one that is not would be freed under this list, and releaseLost would
+        /// read its freed header. The ones at zero stay on `lost` for releaseLost: nothing refers to them.
+        pub fn bufferLost(self: *Self, possible_root: *const fn (?*anyopaque) callconv(.c) void) void {
             if (!generations_enabled) return;
             var dead: usize = 0;
             var i: usize = 0;
@@ -322,8 +323,17 @@ pub fn TrialDeletionWithGenerations(comptime claim_skips_buffered: bool, comptim
                     dead += 1;
                 } else possible_root(o);
             }
-            i = 0;
-            while (i < dead) : (i += 1) {
+            self.lost.len = dead;
+        }
+
+        /// After the garbage of a minor collection is freed: what bufferLost left on `lost` is at zero and
+        /// released through the normal RC path (it is old, so nothing of this collection points to it any
+        /// more). A release may reach the objects bufferLost buffered: a buffered object is not freed under
+        /// this list. One at zero is reachable from none of them.
+        pub fn releaseLost(self: *Self) void {
+            if (!generations_enabled) return;
+            var i: usize = 0;
+            while (i < self.lost.len) : (i += 1) {
                 const o = self.lost.at(i).?;
                 obj.header(o).* += 1;
                 if (obj.vtab(o).rel) |rel| rel(o);
