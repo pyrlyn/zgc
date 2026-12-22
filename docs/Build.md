@@ -12,7 +12,7 @@ tags:
 | Tool | Version | Where it is set |
 |---|---|---|
 | Zig | 0.17.1 | [`mise.toml`](../mise.toml) (`zig = "0.17.1"`), `minimum_zig_version` in [`build.zig.zon`](../build.zig.zon) |
-| mise | at least 2026.11.14 | `min_version` in `mise.toml`; CI installs 2026.12.0 |
+| mise | at least 2026.12.9 | `min_version` in `mise.toml`; CI installs the same version |
 | Python 3 | not pinned | the scripts under `scripts/`, `bench/` and `docs/benchmarks/charts/` |
 | clang | not pinned | only for the C reference checks and the C benchmarks |
 
@@ -42,7 +42,7 @@ zig build --release=fast
 | Step | What it does |
 |---|---|
 | default (install) | Installs `gc-test-<gc>`, `gc-ops-<gc>`, `gc-cycles-<gc>`, `gc-phases-<gc>`, `gc-churn-<gc>` and `gc-drop-<gc>` into `zig-out/bin/`, and `libgc-<gc>.a` into `zig-out/lib/`. |
-| `test` | Runs the unit tests of `src/host.zig` and `src/common/regions.zig`, the two C regression tests (C `epoch` address space, C `incremental` buffer invariants), `gc-test-<gc>` for each selected collector, the `runtime-host-link` and `fallible-rc-link` checks, and builds `gc-libs` and `gc-bc`. |
+| `test` | Runs the unit tests of `src/host.zig` and `src/common/regions.zig`, the C regression tests (C `epoch` address space, C `incremental` buffer invariants, C `perceus` and `incremental` lost objects), `gc-test-<gc>` for each selected collector, the `runtime-host-link` and `fallible-rc-link` checks, and builds `gc-libs` and `gc-bc`. |
 | `bench` | Runs `gc-ops-<gc>` for each selected collector. A Debug build is switched to ReleaseFast for the bench binaries. |
 | `gc-libs` | Installs `libgc-<gc>.a`: the collector linked with `src/runtime_host.zig`, ReleaseFast, without LTO bitcode so that `clang -flto` can link it. |
 | `gc-bc` | Installs `lib/libgc-<gc>.bc`, built ReleaseSmall. |
