@@ -1,0 +1,30 @@
+=== Debug ===
+gc=incremental
+collections=64 reclaimed=216301 pause_max_us=8494
+SUITE OK
+gc=rc
+collections=0 reclaimed=0 pause_max_us=0
+SUITE OK
+gc=epoch
+collections=0 reclaimed=2 pause_max_us=206
+SUITE OK
+gc=perceus
+collections=32 reclaimed=204301 pause_max_us=8277
+SUITE OK
+=== ReleaseFast ===
+--- gc-test-rc ---
+gc=rc
+collections=0 reclaimed=0 pause_max_us=0
+SUITE OK
+--- gc-test-perceus ---
+gc=perceus
+collections=32 reclaimed=204301 pause_max_us=945
+SUITE OK
+--- gc-test-incremental ---
+gc=incremental
+collections=34 reclaimed=216301 pause_max_us=1227
+SUITE OK
+--- gc-test-epoch ---
+gc=epoch
+collections=0 reclaimed=2 pause_max_us=51
+SUITE OK
