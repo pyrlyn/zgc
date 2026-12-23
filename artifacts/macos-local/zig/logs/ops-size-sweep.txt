@@ -1,0 +1,220 @@
+# size sweep
+## N=100000
+N=100000 round=1 perceus rc_pair 1.07
+perceus field_store 2.00
+perceus alloc_drop 3.21
+perceus lru_move 20.58
+perceus pause_ms 0.8
+perceus peak_rss_kb 5584
+N=100000 round=1 incremental rc_pair 1.07
+incremental field_store 2.00
+incremental alloc_drop 3.21
+incremental lru_move 20.65
+incremental pause_ms 1.3
+incremental peak_rss_kb 5584
+N=100000 round=1 epoch rc_pair 3.17
+epoch field_store 4.07
+epoch alloc_drop 14.87
+epoch lru_move 25.57
+epoch pause_ms 11.9
+epoch peak_rss_kb 7072
+N=100000 round=1 rc rc_pair 0.94
+rc field_store 1.94
+rc alloc_drop 3.21
+rc lru_move 20.70
+rc pause_ms 0.0
+rc peak_rss_kb 4928
+N=100000 round=2 perceus rc_pair 1.12
+perceus field_store 2.11
+perceus alloc_drop 3.35
+perceus lru_move 21.08
+perceus pause_ms 0.9
+perceus peak_rss_kb 5584
+N=100000 round=2 incremental rc_pair 1.10
+incremental field_store 2.04
+incremental alloc_drop 3.27
+incremental lru_move 20.87
+incremental pause_ms 0.9
+incremental peak_rss_kb 5584
+N=100000 round=2 epoch rc_pair 2.69
+epoch field_store 4.89
+epoch alloc_drop 14.65
+epoch lru_move 26.07
+epoch pause_ms 11.5
+epoch peak_rss_kb 7056
+N=100000 round=2 rc rc_pair 1.17
+rc field_store 2.44
+rc alloc_drop 4.07
+rc lru_move 24.66
+rc pause_ms 0.0
+rc peak_rss_kb 4928
+N=100000 round=3 perceus rc_pair 1.32
+perceus field_store 2.35
+perceus alloc_drop 3.74
+perceus lru_move 23.19
+perceus pause_ms 1.1
+perceus peak_rss_kb 5600
+N=100000 round=3 incremental rc_pair 1.29
+incremental field_store 2.43
+incremental alloc_drop 3.86
+incremental lru_move 22.73
+incremental pause_ms 1.1
+incremental peak_rss_kb 5584
+N=100000 round=3 epoch rc_pair 3.32
+epoch field_store 4.86
+epoch alloc_drop 17.27
+epoch lru_move 28.80
+epoch pause_ms 12.9
+epoch peak_rss_kb 7072
+N=100000 round=3 rc rc_pair 1.07
+rc field_store 2.17
+rc alloc_drop 3.55
+rc lru_move 22.12
+rc pause_ms 0.0
+rc peak_rss_kb 4928
+## N=1000000
+N=1000000 round=1 perceus rc_pair 1.14
+perceus field_store 2.16
+perceus alloc_drop 3.23
+perceus lru_move 21.94
+perceus pause_ms 0.9
+perceus peak_rss_kb 5584
+N=1000000 round=1 incremental rc_pair 1.08
+incremental field_store 2.13
+incremental alloc_drop 3.22
+incremental lru_move 22.01
+incremental pause_ms 0.9
+incremental peak_rss_kb 5584
+N=1000000 round=1 epoch rc_pair 2.59
+epoch field_store 4.27
+epoch alloc_drop 15.56
+epoch lru_move 27.81
+epoch pause_ms 101.0
+epoch peak_rss_kb 7648
+N=1000000 round=1 rc rc_pair 0.93
+rc field_store 2.06
+rc alloc_drop 3.21
+rc lru_move 21.40
+rc pause_ms 0.0
+rc peak_rss_kb 4928
+N=1000000 round=2 perceus rc_pair 1.10
+perceus field_store 2.13
+perceus alloc_drop 3.21
+perceus lru_move 21.92
+perceus pause_ms 0.8
+perceus peak_rss_kb 5600
+N=1000000 round=2 incremental rc_pair 1.10
+incremental field_store 2.13
+incremental alloc_drop 3.22
+incremental lru_move 21.91
+incremental pause_ms 1.4
+incremental peak_rss_kb 5600
+N=1000000 round=2 epoch rc_pair 2.64
+epoch field_store 4.05
+epoch alloc_drop 15.11
+epoch lru_move 25.72
+epoch pause_ms 96.6
+epoch peak_rss_kb 7648
+N=1000000 round=2 rc rc_pair 0.93
+rc field_store 2.07
+rc alloc_drop 3.21
+rc lru_move 21.33
+rc pause_ms 0.0
+rc peak_rss_kb 4928
+N=1000000 round=3 perceus rc_pair 1.08
+perceus field_store 2.13
+perceus alloc_drop 3.21
+perceus lru_move 21.92
+perceus pause_ms 0.8
+perceus peak_rss_kb 5584
+N=1000000 round=3 incremental rc_pair 1.08
+incremental field_store 2.15
+incremental alloc_drop 3.21
+incremental lru_move 23.62
+incremental pause_ms 0.9
+incremental peak_rss_kb 5568
+N=1000000 round=3 epoch rc_pair 3.02
+epoch field_store 4.13
+epoch alloc_drop 15.44
+epoch lru_move 26.04
+epoch pause_ms 99.1
+epoch peak_rss_kb 7664
+N=1000000 round=3 rc rc_pair 0.96
+rc field_store 2.03
+rc alloc_drop 3.22
+rc lru_move 21.74
+rc pause_ms 0.0
+rc peak_rss_kb 4928
+## N=4000000
+N=4000000 round=1 perceus rc_pair 1.08
+perceus field_store 2.13
+perceus alloc_drop 3.22
+perceus lru_move 21.89
+perceus pause_ms 0.9
+perceus peak_rss_kb 5584
+N=4000000 round=1 incremental rc_pair 1.09
+incremental field_store 2.12
+incremental alloc_drop 3.31
+incremental lru_move 23.53
+incremental pause_ms 1.3
+incremental peak_rss_kb 5600
+N=4000000 round=1 epoch rc_pair 2.58
+epoch field_store 3.97
+epoch alloc_drop 15.00
+epoch lru_move 25.88
+epoch pause_ms 380.6
+epoch peak_rss_kb 9168
+N=4000000 round=1 rc rc_pair 0.95
+rc field_store 2.20
+rc alloc_drop 3.44
+rc lru_move 21.49
+rc pause_ms 0.0
+rc peak_rss_kb 4928
+N=4000000 round=2 perceus rc_pair 1.09
+perceus field_store 2.12
+perceus alloc_drop 3.21
+perceus lru_move 21.61
+perceus pause_ms 0.8
+perceus peak_rss_kb 5584
+N=4000000 round=2 incremental rc_pair 1.08
+incremental field_store 2.12
+incremental alloc_drop 3.21
+incremental lru_move 23.12
+incremental pause_ms 1.9
+incremental peak_rss_kb 5584
+N=4000000 round=2 epoch rc_pair 2.94
+epoch field_store 4.20
+epoch alloc_drop 15.41
+epoch lru_move 25.67
+epoch pause_ms 388.5
+epoch peak_rss_kb 9088
+N=4000000 round=2 rc rc_pair 1.00
+rc field_store 2.17
+rc alloc_drop 3.42
+rc lru_move 21.46
+rc pause_ms 0.0
+rc peak_rss_kb 4928
+N=4000000 round=3 perceus rc_pair 1.10
+perceus field_store 2.14
+perceus alloc_drop 3.21
+perceus lru_move 21.79
+perceus pause_ms 0.8
+perceus peak_rss_kb 5584
+N=4000000 round=3 incremental rc_pair 1.14
+incremental field_store 2.12
+incremental alloc_drop 3.21
+incremental lru_move 23.42
+incremental pause_ms 1.4
+incremental peak_rss_kb 5600
+N=4000000 round=3 epoch rc_pair 2.62
+epoch field_store 4.11
+epoch alloc_drop 15.35
+epoch lru_move 25.81
+epoch pause_ms 382.6
+epoch peak_rss_kb 8944
+N=4000000 round=3 rc rc_pair 1.04
+rc field_store 2.40
+rc alloc_drop 3.27
+rc lru_move 21.59
+rc pause_ms 0.0
+rc peak_rss_kb 4928
