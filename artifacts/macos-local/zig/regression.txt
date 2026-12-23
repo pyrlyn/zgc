@@ -1,0 +1,14 @@
+=== Debug ===
+gc=rc
+collections=0 reclaimed=0 pause_max_us=0
+SUITE OK
+gc=perceus
+collections=32 reclaimed=204301 pause_max_us=7949
+SUITE OK
+gc=epoch
+collections=0 reclaimed=2 pause_max_us=319
+SUITE OK
+gc=incremental
+collections=64 reclaimed=216301 pause_max_us=8506
+SUITE OK
+=== ReleaseFast ===
