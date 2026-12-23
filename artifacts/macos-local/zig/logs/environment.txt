@@ -1,0 +1,7 @@
+date_utc=2026-11-05T23:42:48Z
+git_sha=19d8182914071676778c2effe2522e4e48170fcd
+uname=Darwin Ivans-MacBook-Pro.local 27.0.0 Darwin Kernel Version 27.0.0: Tue Aug 11 21:05:42 PDT 2026; root:xnu-13432.1.9~1/RELEASE_ARM64_T6031 arm64
+hw=Apple M3 Max
+ncpu=16
+optimize=--release=fast
+lto=none-on-macho (Zig 0.17.1 self-hosted Mach-O linker has no LLVM LTO; ELF still uses -flto=full)
