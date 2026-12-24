@@ -1,31 +1,65 @@
+# Order: the chart check when the charts changed, then the Linux tests, then macOS; a failed job
+# stops the rest. The repository has no linter.
+# A pull request starts CI once, when it is opened or marked ready for review; drafts and later
+# pushes start nothing. Comment `/ci` or `run ci` on the pull request to run it for the last commit
+# (ci-command.yml). `manual-result` copies the result of such a run to the commit.
+# release.yml looks for the jobs `test (ubuntu-latest)` and `test (macos-latest)` by name.
 name: CI
 
 on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, reopened, ready_for_review]
   workflow_dispatch:
 
+# A pull request and the manual runs on its branch share a group, so a new run replaces the old one.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.event_name == 'push' && github.ref || github.event.pull_request.head.label || format('{0}:{1}', github.repository_owner, github.ref_name) }}
   cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
-  test:
-    name: test (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+  # Pushes to main start benchmark-charts.yml themselves, with a path filter.
+  changes:
+    name: changed files
+    if: github.event_name == 'pull_request' && !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    outputs:
+      charts: ${{ steps.files.outputs.charts }}
+    steps:
+      - id: files
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --jq '.[] | .filename, (.previous_filename // empty)')
+          charts=false
+          if grep -qE '^(docs/benchmarks/|bench/workloads/report\.py$|\.github/workflows/benchmark-charts\.yml$)' <<<"$files"; then
+            charts=true
+          fi
+          echo "charts=$charts" >> "$GITHUB_OUTPUT"
+
+  charts:
+    needs: changes
+    if: ${{ !failure() && !cancelled() && (github.event_name == 'workflow_dispatch' || needs.changes.outputs.charts == 'true') }}
     permissions:
       contents: read
-      actions: write
-    strategy:
-      fail-fast: true
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    steps:
+    uses: ./.github/workflows/benchmark-charts.yml
+
+  test-linux:
+    name: test (ubuntu-latest)
+    needs: [changes, charts]
+    if: ${{ !failure() && !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps: &test-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         with:
@@ -40,9 +74,21 @@ jobs:
       - run: zig build test -Dgc=perceus -Dperceus-generations=false -Dleakcheck --summary all
       - run: zig build test -Dgc=perceus -Dperceus-generations=false -Dpool --summary all
       - run: zig build test -Dgc=perceus -Dperceus-generations=false -Dplain-malloc --summary all
-      - name: Cancel whole run on failure
-        if: failure()
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh run cancel ${{ github.run_id }} --repo ${{ github.repository }}
+
+  test-macos:
+    name: test (macos-latest)
+    needs: test-linux
+    if: ${{ !failure() && !cancelled() && needs.test-linux.result == 'success' }}
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps: *test-steps
+
+  manual-result:
+    name: manual result
+    needs: [changes, charts, test-linux, test-macos]
+    if: always() && github.event_name == 'workflow_dispatch'
+    permissions:
+      statuses: write
+    uses: pyrlyn/ci/.github/workflows/ci-report.yml@6ef9d2e4bb1b1e1bcd3b33fad962d0de7e29d106
+    with:
+      needs: ${{ toJSON(needs) }}

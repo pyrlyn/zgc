@@ -11,18 +11,15 @@ on:
       - "docs/benchmarks/**"
       - "bench/workloads/report.py"
       - ".github/workflows/benchmark-charts.yml"
-  pull_request:
-    paths:
-      - "docs/benchmarks/**"
-      - "bench/workloads/report.py"
-      - ".github/workflows/benchmark-charts.yml"
+  # Called by ci.yml on pull requests that change the same paths, and on manual runs.
+  workflow_call:
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  group: benchmark-charts-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
