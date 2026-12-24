@@ -115,8 +115,8 @@ The repository defines no lint or format task.
 
 ## What CI runs
 
-[`ci.yml`](../.github/workflows/ci.yml), on pushes to `main`, pull requests and manual dispatch, on
-`ubuntu-latest` and `macos-latest`:
+[`ci.yml`](../.github/workflows/ci.yml) runs on pushes to `main`, pull requests and manual dispatch,
+first on `ubuntu-latest` and, if that passed, on `macos-latest`:
 
 ```sh
 python3 scripts/test_release_version.py
@@ -132,9 +132,13 @@ zig build test -Dgc=perceus -Dperceus-generations=false -Dplain-malloc --summary
 ```
 
 [`benchmark-charts.yml`](../.github/workflows/benchmark-charts.yml) runs when `docs/benchmarks/**`
-or `bench/workloads/report.py` changes. It installs
+or `bench/workloads/report.py` changes; on a pull request `ci.yml` calls it before the tests. It installs
 `docs/benchmarks/charts/requirements.txt`, runs
 `docs/benchmarks/charts/zgc_charts.py --no-png` and fails if a committed SVG differs.
+
+A pull request starts CI once, when it is opened, reopened or marked ready for review; drafts and
+later pushes start nothing. To run it for the last commit, comment `/ci` or `run ci` on the pull
+request ([`ci-command.yml`](../.github/workflows/ci-command.yml)).
 
 [`release.yml`](../.github/workflows/release.yml) is run by hand. Its `prepare` operation opens a
 version pull request and its `publish` operation tags a verified commit of `main`. The procedure
