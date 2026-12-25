@@ -29,13 +29,24 @@ pub fn configureCollector(b: *std.Build, lib: *std.Build.Step.Compile, with_leak
     lib.linkLibC();
 }
 
+fn addEpochSpindle(b: *std.Build, mod: *std.Build.Module, collector: []const u8, enabled: bool, target: std.Build.ResolvedTarget, optimize: std.builtin.Optimize) void {
+    if (!enabled or !std.mem.eql(u8, collector, "epoch")) return;
+    const dep = b.lazyDependency("spindle", .{ .target = target, .optimize = optimize }) orelse return;
+    mod.addImport("spindle", dep.module("spindle"));
+}
+
 pub fn build(b: *std.Build) void {
     const with_leakcheck = b.option(bool, "leakcheck", "Enable C runtime leak-check ABI hooks") orelse false;
     const with_pool = b.option(bool, "pool", "Enable pooled RT allocations") orelse false;
     const with_plain_malloc = b.option(bool, "plain-malloc", "Use malloc for tracing allocations") orelse false;
     const with_perceus_generations = b.option(bool, "perceus-generations", "Enable generational mode in the Zig Perceus collector") orelse true;
+    const target = b.standardTargetOptions(.{});
+    const optimize = b.standardOptimizeOption(.{});
+    const with_epoch_spindle = b.option(bool, "epoch-spindle", "Experimental native Epoch MarkGray worker pool using Spindle") orelse false;
+    if (with_epoch_spindle and target.result.cpu.arch.isWasm()) @panic("epoch-spindle requires native threads");
     const options = b.addOptions();
     options.addOption(bool, "leakcheck", with_leakcheck);
+    options.addOption(bool, "epoch_spindle", with_epoch_spindle);
     options.addOption(bool, "pool", with_pool);
     options.addOption(bool, "plain_malloc", with_plain_malloc);
     options.addOption(bool, "perceus_generations", with_perceus_generations);
@@ -43,8 +54,6 @@ pub fn build(b: *std.Build) void {
     host_options.addImport("gc_options", options.createModule());
     const leakcheck = b.createModule(.{ .root_source_file = b.path("src/lib/leakcheck.zig") });
     leakcheck.addImport("host_options", host_options);
-    const target = b.standardTargetOptions(.{});
-    const optimize = b.standardOptimizeOption(.{});
     const only = b.option([]const u8, "gc", "Collector to build/test (default: all)");
     const bench_options = b.addOptions();
     bench_options.addOption(usize, "object_size", b.option(usize, "bench-object-size", "Ops object bytes (minimum 40; default 40)") orelse 40);
@@ -77,6 +86,7 @@ pub fn build(b: *std.Build) void {
         mod.addImport("host", host);
         mod.addImport("leakcheck", leakcheck);
         mod.addImport("host_options", host_options);
+        addEpochSpindle(b, mod, g, with_epoch_spindle, target, optimize);
     }
 
     const test_step = b.step("test", "Run native Zig GC regression for selected collectors");
@@ -245,6 +255,7 @@ pub fn build(b: *std.Build) void {
         coll.addImport("host", host);
         coll.addImport("leakcheck", leakcheck);
         coll.addImport("host_options", host_options);
+        addEpochSpindle(b, coll, g, with_epoch_spindle, target, optimize);
 
         const suite = b.addExecutable(.{
             .name = b.fmt("gc-test-{s}", .{g}),
@@ -279,6 +290,7 @@ pub fn build(b: *std.Build) void {
         bcoll.addImport("host", host_fast);
         bcoll.addImport("leakcheck", leakcheck);
         bcoll.addImport("host_options", host_options);
+        addEpochSpindle(b, bcoll, g, with_epoch_spindle, target, bench_opt);
 
         const ops = b.addExecutable(.{
             .name = b.fmt("gc-ops-{s}", .{g}),
@@ -341,6 +353,7 @@ pub fn build(b: *std.Build) void {
         coll_rt.addImport("host", runtime_host_lib);
         coll_rt.addImport("leakcheck", leakcheck);
         coll_rt.addImport("host_options", host_options);
+        addEpochSpindle(b, coll_rt, g, with_epoch_spindle, target, lib_opt);
 
         const lib = b.addLibrary(.{
             .name = b.fmt("gc-{s}", .{g}),
@@ -365,6 +378,7 @@ pub fn build(b: *std.Build) void {
         bc_mod.addImport("host", runtime_host_lib);
         bc_mod.addImport("leakcheck", leakcheck);
         bc_mod.addImport("host_options", host_options);
+        addEpochSpindle(b, bc_mod, g, with_epoch_spindle, target, bc_opt);
         const bc_lib = b.addLibrary(.{ .name = b.fmt("gc-{s}-bc", .{g}), .linkage = .static, .root_module = bc_mod });
         bc_lib.lto = .none;
         const bc = b.addInstallFile(bc_lib.getEmittedLlvmBc(), b.fmt("lib/libgc-{s}.bc", .{g}));

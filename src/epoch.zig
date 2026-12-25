@@ -14,6 +14,9 @@ const abi = @import("zgc");
 const host = @import("host");
 const obj = @import("common/object.zig");
 const regions = @import("common/regions.zig");
+const host_options = @import("host_options");
+const spindle_enabled = if (@hasDecl(host_options, "epoch_spindle")) host_options.epoch_spindle else false;
+const spindle = if (spindle_enabled) @import("spindle").state_machine else struct {};
 
 pub const name = "epoch";
 pub const caps = .{ .cycles = true, .precise = true, .asan = true, .deferred = true };
@@ -1409,6 +1412,152 @@ fn mgChild(t: ?*anyopaque) callconv(.c) void {
     obj.header(p).* = h;
 }
 
+/// Optional native batch marking. Only the collector starts or drives the pool.
+/// Helpers may inspect traced edges and atomically mark headers, but do not
+/// apply logs, traverse for release, return objects, or mutate collector stacks.
+/// The collector merges all newly pinned objects before any log is applied.
+const SpindleMark = if (spindle_enabled) struct {
+    const max_workers = 16;
+    const min_roots = 2048;
+    const chunk = 64;
+    const batch_size = max_workers * chunk;
+    var initialized = false;
+    var io: std.Io.Threaded = undefined;
+    var pool: spindle.Pool = undefined;
+    threadlocal var current: ?*Task = null;
+    var batches: usize = 0;
+    var worker_mask: std.atomic.Value(u64) = .init(0);
+
+    const Task = struct {
+        input: []const ?*anyopaque = &.{},
+        marked: obj.PtrStack = .{},
+        hit_stable: bool = false,
+        visits: usize = 0,
+
+        pub fn step(self: *Task) spindle.Step {
+            const tm = travMode();
+            const saved = tm.*;
+            tm.* = abi.TRAV_SCAN;
+            defer tm.* = saved;
+            current = self;
+            defer current = null;
+            if (spindle.currentWorker()) |worker| {
+                if (worker < 64) _ = worker_mask.fetchOr(@as(u64, 1) << @intCast(worker), .monotonic);
+            }
+            for (self.input) |maybe| {
+                const x = maybe.?;
+                if (@atomicLoad(u64, obj.header(x), .monotonic) & abi.CNT_MASK == 0) continue;
+                self.visits += 1;
+                if (obj.vtab(x).trav) |trav| trav(x, child);
+            }
+            return .done;
+        }
+    };
+
+    fn child(t: ?*anyopaque) callconv(.c) void {
+        const p = t orelse return;
+        if (!isTraced(p)) return;
+        const local = current.?;
+        const header = obj.header(p);
+        var h = @atomicLoad(u64, header, .monotonic);
+        while (true) {
+            if (h & (CAND_BIT | DEAD_BIT) != 0) return;
+            if (!c_major and h & STABLE_BIT != 0) {
+                local.hit_stable = true;
+                return;
+            }
+            const first = h & MARKED_BIT == 0;
+            var next = h;
+            if (next & CRC_MASK != CRC_MASK) next += @as(u64, 1) << CRC_SHIFT;
+            if (first) next = (next & ~(abi.COLOR_MASK | DIRTY_BIT)) | (@as(u64, obj.GRAY) << abi.COLOR_SHIFT) | MARKED_BIT;
+            if (@cmpxchgWeak(u64, header, h, next, .monotonic, .monotonic)) |actual| {
+                h = actual;
+                continue;
+            }
+            if (first) local.marked.push(p);
+            return;
+        }
+    }
+
+    fn start() bool {
+        if (!initialized) {
+            const configured = host.getenv_i64("ZGC_THREADS", @intCast(@min(std.Thread.getCpuCount() catch 1, 4)));
+            const threads: usize = @intCast(@min(@max(configured, 1), max_workers));
+            if (threads < 2) return false;
+            io = .init(std.heap.c_allocator, .{});
+            pool.init(io.io(), .{ .threads = threads });
+            initialized = true;
+        }
+        return pool.workers() > 1;
+    }
+
+    fn deinit() void {
+        if (!initialized) return;
+        pool.deinit();
+        io.deinit();
+        initialized = false;
+    }
+
+    fn batch(input: []const ?*anyopaque, tasks: *[max_workers]Task) usize {
+        const n = @min(max_workers, (input.len + chunk - 1) / chunk);
+        const parts = tasks[0..n];
+        for (parts, 0..) |*task, i| {
+            task.input = input[i * input.len / n .. (i + 1) * input.len / n];
+            task.hit_stable = false;
+            task.visits = 0;
+        }
+        if (n > 1) {
+            batches += 1;
+            pool.run(Task, parts, .{ .chunk = 1 }) catch unreachable;
+        } else {
+            _ = parts[0].step();
+        }
+        var visits: usize = 0;
+        // Do not mutate c_marked until every input borrow and callback is finished.
+        for (parts) |*task| {
+            task.input = &.{};
+            obj.PtrStack.moveFrom(&c_marked, &task.marked);
+            c_hit_stable = c_hit_stable or task.hit_stable;
+            visits += task.visits;
+        }
+        c_steps +|= @intCast(visits);
+        if (c_steps >= c_poll_at) poll();
+        return visits;
+    }
+
+    fn mark(roots: *const obj.PtrStack) ?i64 {
+        // Keep small/minor detections and fine-grained debug polling serial.
+        if (!c_major or roots.len < min_roots or poll_steps < batch_size or !start()) return null;
+        var tasks: [max_workers]Task = @splat(.{});
+        defer for (&tasks) |*task| task.marked.deinit();
+        var visits: usize = 0;
+        var i: usize = 0;
+        while (i < roots.len) {
+            const n = @min(batch_size, roots.len - i);
+            visits += batch(roots.items[i..][0..n], &tasks);
+            i += n;
+        }
+        i = 0;
+        while (i < c_marked.len) {
+            const n = @min(batch_size, c_marked.len - i);
+            visits += batch(c_marked.items[i..][0..n], &tasks);
+            i += n;
+        }
+        return @intCast(visits);
+    }
+} else struct {};
+
+/// Native test/diagnostic counters; only read after a full drain.
+pub fn debugSpindleEnabled() bool {
+    return spindle_enabled;
+}
+pub fn debugSpindleBatches() usize {
+    return if (spindle_enabled) SpindleMark.batches else 0;
+}
+pub fn debugSpindleWorkers() usize {
+    return if (spindle_enabled) @popCount(SpindleMark.worker_mask.load(.monotonic)) else 0;
+}
+
 fn sbChild(t: ?*anyopaque) callconv(.c) void {
     const p = t orelse return;
     if (!isTraced(p)) return;
@@ -1812,23 +1961,28 @@ fn detect(major: bool) void {
     // MarkGray is breadth-first over `c_marked`, which holds every object it marked anyway: a
     // separate work stack held them a second time (a list's 10M nodes pushed at once by the array
     // holding them: 80 MiB more in an exit drain).
-    var visits: i64 = 0;
-    var traced: usize = 0;
+    const parallel_visits: ?i64 = if (spindle_enabled) SpindleMark.mark(&roots) else null;
     var i: usize = 0;
-    while (i < roots.len) : (i += 1) {
-        var x = roots.at(i).?;
-        while (true) {
-            if (obj.refCount(x) != 0) {
-                visits += 1;
-                if (obj.vtab(x).trav) |trav| trav(x, mgChild);
-                tick();
+    if (parallel_visits) |visits| {
+        c_traversed += visits;
+    } else {
+        var visits: i64 = 0;
+        var traced: usize = 0;
+        while (i < roots.len) : (i += 1) {
+            var x = roots.at(i).?;
+            while (true) {
+                if (obj.refCount(x) != 0) {
+                    visits += 1;
+                    if (obj.vtab(x).trav) |trav| trav(x, mgChild);
+                    tick();
+                }
+                if (traced == c_marked.len) break;
+                x = c_marked.at(traced).?;
+                traced += 1;
             }
-            if (traced == c_marked.len) break;
-            x = c_marked.at(traced).?;
-            traced += 1;
         }
+        c_traversed += visits;
     }
-    c_traversed += visits;
     // Scan, in MarkGray's order: every object it can color is a root or in `c_marked` (only MarkGray
     // makes objects gray), so it goes down those two lists instead of from the roots depth first
     // (C, Bacon & Rajan): a white object's children are not traversed, which on garbage was one more
@@ -2008,6 +2162,7 @@ fn sweepDeferred() void {
 var coll_tm: *c_int = undefined;
 
 fn collectorMain() void {
+    defer if (spindle_enabled) SpindleMark.deinit();
     coll_tm = travMode();
     lock();
     while (true) {
@@ -2330,6 +2485,7 @@ pub export fn rt_gc_stats(out: *abi.Stats) void {
 }
 
 fn epochDebug() void {
+    if (spindle_enabled) _ = std.c.printf("epoch: spindle mark batches=%zu workers_seen=%zu\n", debugSpindleBatches(), debugSpindleWorkers());
     const mib = 1.0 / 1048576.0;
     _ = std.c.printf("epoch: mem MiB slabs=%.2f logs=%lld(%.2f) stacks(cap) roots=%.2f deferred=%.2f live_def=%.2f work=%.2f black=%.2f marked=%.2f ret-pending=%zu cw=%.2f dying=%.2f\n", @as(f64, @floatFromInt(dbg_slab_bytes)) * mib, @as(c_longlong, dbg_log_allocs), @as(f64, @floatFromInt(dbg_log_allocs * @sizeOf(Log))) * mib, capMib(&c_roots), @as(f64, @floatFromInt(c_deferred.bytes())) * mib, capMib(&c_live_def), capMib(&c_work), capMib(&c_black), capMib(&c_marked), c_ret.n + ret_shared.n + mut.ret_local.n, @as(f64, @floatFromInt(cw_m.bytes())) * mib + capMib(&cw_ends), capMib(&c_dying));
     _ = std.c.printf("epoch: threshold=%zu log_cap=%zu stable=%lld collections=%lld logs_handed=%llu alloc_cuts=%lld max_queued=%zu\n", c_threshold, log_cap.load(.monotonic), @as(c_longlong, c_stable_n), @as(c_longlong, gc_st.collections), @as(c_ulonglong, handed), @as(c_longlong, dbg_alloc_cuts), max_queued);
