@@ -5,7 +5,7 @@
     .fingerprint = 0x5820f9161eb201a9,
     .dependencies = .{
         .spindle = .{
-            .url = "https://github.com/pyrlyn/spindle/archive/ec93a842cf22c0830a84d0c9b53af76b11ea9296.tar.gz",
+            .url = "https://github.com/pyrlyn/spindle/archive/de138698c7643a2929a0b2c3f18b629d56794dac.tar.gz",
             .hash = "spindle-0.1.0-heaAMMLwCgCgXRyee4H3Tved2ZhC20_p12iJ1vkCek6I",
             .lazy = true,
         },
@@ -13,6 +13,8 @@
     .paths = .{
         "build.zig",
         "build.zig.zon",
+        "LICENSE",
+        "NOTICE",
         "src",
         "tests/native",
         "bench/native",

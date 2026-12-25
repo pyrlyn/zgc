@@ -38,6 +38,7 @@ Map of the notes in this vault. The repository root is the vault; notes live in 
 - [[docs/benchmarks/zgc/README|zgc collectors vs Boehm GC]]: environment, method, charts, caveats.
 - [[tables]]: every result table of that run (written by `bench/workloads/report.py`).
 - [[ZBMK]]: running the same workload binaries with zbmk and drawing them with pyrlyn-charts.
+- [[ZGC-SPINDLE]]: experimental native Spindle-based Epoch marking and paired benchmarks.
 - [[bench/README|bench/]]: the standalone workloads and the shared-edge traversal regression.
 - [[bench/ops/README|bench/ops/]]: per-operation micro-benchmarks.
 - [[bench/perf/README|bench/perf/]]: wall-time and peak-RSS benchmark and the correctness gate.

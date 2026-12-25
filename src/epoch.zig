@@ -1,8 +1,10 @@
 //! Epoch collector: deferred RC + concurrent cycle collection.
 //! Port of `epoch/gc.c` (Bacon & Rajan concurrent trial deletion). Parallel
 //! MarkGray/Scan helpers, incremental major, side-minor and early-validation
-//! are implemented on one collector thread (equivalent to ZGC_THREADS=1 /
-//! ZGC_INC_MAJOR=0). Semantics of logs, CRC trial deletion, Sigma/Delta,
+//! use a single collector thread by default (equivalent to ZGC_THREADS=1 /
+//! ZGC_INC_MAJOR=0). The explicit native epoch-spindle build mode experiments
+//! with bounded MarkGray batches only; Scan and validation remain serial.
+//! Semantics of logs, CRC trial deletion, Sigma/Delta,
 //! generations, return-to-mutator and exit drain match the C.
 //!
 //! Where it differs from C (docs/zig-port.md): the collector never makes the mutator wait for a
@@ -1419,13 +1421,14 @@ fn mgChild(t: ?*anyopaque) callconv(.c) void {
 const SpindleMark = if (spindle_enabled) struct {
     const max_workers = 16;
     const min_roots = 2048;
-    const chunk = 64;
-    const batch_size = max_workers * chunk;
+    const min_chunk = 256;
+    const batch_size = POLL_STEPS;
     var initialized = false;
+    var configured_once = false;
     var io: std.Io.Threaded = undefined;
     var pool: spindle.Pool = undefined;
     threadlocal var current: ?*Task = null;
-    var batches: usize = 0;
+    var batches: std.atomic.Value(usize) = .init(0);
     var worker_mask: std.atomic.Value(u64) = .init(0);
 
     const Task = struct {
@@ -1480,7 +1483,8 @@ const SpindleMark = if (spindle_enabled) struct {
     }
 
     fn start() bool {
-        if (!initialized) {
+        if (!configured_once) {
+            configured_once = true;
             const configured = host.getenv_i64("ZGC_THREADS", @intCast(@min(std.Thread.getCpuCount() catch 1, 4)));
             const threads: usize = @intCast(@min(@max(configured, 1), max_workers));
             if (threads < 2) return false;
@@ -1488,7 +1492,7 @@ const SpindleMark = if (spindle_enabled) struct {
             pool.init(io.io(), .{ .threads = threads });
             initialized = true;
         }
-        return pool.workers() > 1;
+        return initialized and pool.workers() > 1;
     }
 
     fn deinit() void {
@@ -1496,10 +1500,11 @@ const SpindleMark = if (spindle_enabled) struct {
         pool.deinit();
         io.deinit();
         initialized = false;
+        configured_once = false;
     }
 
     fn batch(input: []const ?*anyopaque, tasks: *[max_workers]Task) usize {
-        const n = @min(max_workers, (input.len + chunk - 1) / chunk);
+        const n = @min(@min(max_workers, 2 * pool.workers()), (input.len + min_chunk - 1) / min_chunk);
         const parts = tasks[0..n];
         for (parts, 0..) |*task, i| {
             task.input = input[i * input.len / n .. (i + 1) * input.len / n];
@@ -1507,7 +1512,7 @@ const SpindleMark = if (spindle_enabled) struct {
             task.visits = 0;
         }
         if (n > 1) {
-            batches += 1;
+            _ = batches.fetchAdd(1, .monotonic);
             pool.run(Task, parts, .{ .chunk = 1 }) catch unreachable;
         } else {
             _ = parts[0].step();
@@ -1525,6 +1530,13 @@ const SpindleMark = if (spindle_enabled) struct {
         return visits;
     }
 
+    fn nextBatch(remaining: usize) usize {
+        // Respect the existing collector polling interval, including work
+        // already done before this detection. Never poll during helper tasks.
+        if (c_steps >= c_poll_at) poll();
+        return @min(remaining, @min(batch_size, @as(usize, c_poll_at - c_steps)));
+    }
+
     fn mark(roots: *const obj.PtrStack) ?i64 {
         // Keep small/minor detections and fine-grained debug polling serial.
         if (!c_major or roots.len < min_roots or poll_steps < batch_size or !start()) return null;
@@ -1533,13 +1545,13 @@ const SpindleMark = if (spindle_enabled) struct {
         var visits: usize = 0;
         var i: usize = 0;
         while (i < roots.len) {
-            const n = @min(batch_size, roots.len - i);
+            const n = nextBatch(roots.len - i);
             visits += batch(roots.items[i..][0..n], &tasks);
             i += n;
         }
         i = 0;
         while (i < c_marked.len) {
-            const n = @min(batch_size, c_marked.len - i);
+            const n = nextBatch(c_marked.len - i);
             visits += batch(c_marked.items[i..][0..n], &tasks);
             i += n;
         }
@@ -1552,7 +1564,7 @@ pub fn debugSpindleEnabled() bool {
     return spindle_enabled;
 }
 pub fn debugSpindleBatches() usize {
-    return if (spindle_enabled) SpindleMark.batches else 0;
+    return if (spindle_enabled) SpindleMark.batches.load(.monotonic) else 0;
 }
 pub fn debugSpindleWorkers() usize {
     return if (spindle_enabled) @popCount(SpindleMark.worker_mask.load(.monotonic)) else 0;
