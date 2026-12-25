@@ -81,7 +81,14 @@ ratios do not measure speedup from the pool. See raw paired data below.
 
 ## Reproduction
 
-Build the baseline and candidate in separate clean worktrees. Use
+Build the baseline and candidate in separate clean worktrees. Zig 0.17.1
+reported `HttpConnectionClosing` when fetching the public URL directly in
+this cloud. `python3 scripts/fetch_spindle.py` downloads the immutable archive,
+repackages it without the enclosing directory, and verifies the manifest hash
+through `zig fetch`. This is a package-cache workaround, not a vendored or
+modified dependency. It was verified with the package cache and extracted
+package absent; the enabled archive then built 4/4 steps. The existing CI
+matrices run this prefetch only before the explicit opt-in tests. Use
 `zig build gc-libs -Dgc=epoch` for baseline and
 `zig build gc-libs -Dgc=epoch -Depoch-spindle=true` for enabled. For v1 use the
 initial commit and package content above. Compile the original baseline C driver

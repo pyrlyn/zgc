@@ -96,7 +96,9 @@ state-machine pool for bounded major MarkGray batches. Set `ZGC_THREADS=1`
 to keep the serial path; higher values include the collector and helpers.
 Scan, log application, validation, object destruction and the C ABI remain
 unchanged. Requires thread-safe traversal callbacks as for concurrent Epoch;
-this is not a new default or a performance guarantee. See
+this is not a new default or a performance guarantee. If Zig 0.17.1 cannot
+fetch the immutable package URL, run `python3 scripts/fetch_spindle.py` from
+the checkout to prewarm and verify its package cache, then repeat the build. See
 [experiment and results](docs/benchmarks/ZGC-SPINDLE.md).
 
 ### Embedded Zig Perceus header metadata
