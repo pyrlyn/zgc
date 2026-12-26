@@ -566,6 +566,10 @@ fn deferredStress(poll_steps: u32, major: bool, iters: usize) void {
     gc.rt_gc_collect();
     gc.debugSetPollSteps(poll_steps);
     gc.debugForceMajor(major);
+    // Exercise actual parallel marking under the dedicated stress fixture
+    // independently of the adaptive cost decision.
+    if (comptime @hasDecl(gc, "debugSpindleForceParallel")) gc.debugSpindleForceParallel(major and poll_steps == 0);
+
     const ids0 = stress_ids;
     const freed0 = stress_freed;
     var heads: [STRESS_SLOTS]*Obj = undefined;
@@ -627,6 +631,7 @@ fn deferredStress(poll_steps: u32, major: bool, iters: usize) void {
     check(stress_bad == 0, "stress: no object freed twice or while reachable");
     gc.debugSetPollSteps(0);
     gc.debugForceMajor(false);
+    if (comptime @hasDecl(gc, "debugSpindleForceParallel")) gc.debugSpindleForceParallel(false);
 }
 
 const FANOUT = 64;

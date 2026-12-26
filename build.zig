@@ -172,6 +172,18 @@ pub fn build(b: *std.Build) void {
     const run_regions_unit = b.addRunArtifact(regions_unit);
     run_regions_unit.has_side_effects = true;
     test_step.dependOn(&run_regions_unit.step);
+    if (!is_wasm and (only == null or std.mem.eql(u8, only.?, "epoch"))) {
+        const policy_unit = b.addTest(.{
+            .name = "spindle-mark-policy",
+            .root_module = b.createModule(.{
+                .root_source_file = b.path("src/common/spindle_policy.zig"),
+                .target = target,
+                .optimize = optimize,
+            }),
+        });
+        const run_policy_unit = b.addRunArtifact(policy_unit);
+        test_step.dependOn(&run_policy_unit.step);
+    }
 
     // The C epoch collector's address bookkeeping (page bitmap, slab directory) at heap addresses above
     // 2^47, where Linux aarch64 maps user memory. The test includes epoch/gc.c, so it needs the standalone

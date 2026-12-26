@@ -1430,6 +1430,9 @@ const SpindleMark = if (spindle_enabled) struct {
     threadlocal var current: ?*Task = null;
     var batches: std.atomic.Value(usize) = .init(0);
     var serial_full_detections: std.atomic.Value(usize) = .init(0);
+    var policy_serial_detections: std.atomic.Value(usize) = .init(0);
+    var policy: @import("common/spindle_policy.zig").Policy = .{};
+    var force_parallel_test: std.atomic.Value(bool) = .init(false);
     var worker_mask: std.atomic.Value(u64) = .init(0);
 
     const Task = struct {
@@ -1574,6 +1577,12 @@ pub fn debugSpindleBatches() usize {
 }
 pub fn debugSpindleSerialFullDetections() usize {
     return if (spindle_enabled) SpindleMark.serial_full_detections.load(.monotonic) else 0;
+}
+pub fn debugSpindlePolicySerialDetections() usize {
+    return if (spindle_enabled) SpindleMark.policy_serial_detections.load(.monotonic) else 0;
+}
+pub fn debugSpindleForceParallel(on: bool) void {
+    if (spindle_enabled) SpindleMark.force_parallel_test.store(on, .monotonic);
 }
 pub fn debugSpindleWorkers() usize {
     return if (spindle_enabled) @popCount(SpindleMark.worker_mask.load(.monotonic)) else 0;
@@ -1991,7 +2000,18 @@ fn detect(major: bool, mode: DetectionMode) void {
     if (spindle_enabled and mode == .explicit_full) {
         _ = SpindleMark.serial_full_detections.fetchAdd(1, .monotonic);
     }
-    const parallel_visits: ?i64 = if (spindle_enabled and mode == .background) SpindleMark.mark(&roots) else null;
+    const sample = spindle_enabled and mode == .background and major and
+        roots.len >= 2048 and poll_steps >= POLL_STEPS;
+    const mark_t0 = if (sample) host.rt_nanos() else 0;
+    const mark_visits0 = c_traversed;
+    const want_parallel = if (spindle_enabled and sample)
+        SpindleMark.force_parallel_test.load(.monotonic) or SpindleMark.policy.useParallel(roots.len)
+    else
+        false;
+    const parallel_visits: ?i64 = if (spindle_enabled and want_parallel) SpindleMark.mark(&roots) else null;
+    if (spindle_enabled and sample and parallel_visits == null) {
+        _ = SpindleMark.policy_serial_detections.fetchAdd(1, .monotonic);
+    }
     var i: usize = 0;
     if (parallel_visits) |visits| {
         c_traversed += visits;
@@ -2012,6 +2032,9 @@ fn detect(major: bool, mode: DetectionMode) void {
             }
         }
         c_traversed += visits;
+    }
+    if (spindle_enabled and sample) {
+        SpindleMark.policy.observe(roots.len, @intCast(c_traversed - mark_visits0), host.rt_nanos() - mark_t0, parallel_visits != null);
     }
     // Scan, in MarkGray's order: every object it can color is a root or in `c_marked` (only MarkGray
     // makes objects gray), so it goes down those two lists instead of from the roots depth first
@@ -2515,7 +2538,7 @@ pub export fn rt_gc_stats(out: *abi.Stats) void {
 }
 
 fn epochDebug() void {
-    if (spindle_enabled) _ = std.c.printf("epoch: spindle mark batches=%zu workers_seen=%zu serial_full_detections=%zu\n", debugSpindleBatches(), debugSpindleWorkers(), debugSpindleSerialFullDetections());
+    if (spindle_enabled) _ = std.c.printf("epoch: spindle mark batches=%zu workers_seen=%zu serial_full_detections=%zu policy_serial_detections=%zu\n", debugSpindleBatches(), debugSpindleWorkers(), debugSpindleSerialFullDetections(), debugSpindlePolicySerialDetections());
     const mib = 1.0 / 1048576.0;
     _ = std.c.printf("epoch: mem MiB slabs=%.2f logs=%lld(%.2f) stacks(cap) roots=%.2f deferred=%.2f live_def=%.2f work=%.2f black=%.2f marked=%.2f ret-pending=%zu cw=%.2f dying=%.2f\n", @as(f64, @floatFromInt(dbg_slab_bytes)) * mib, @as(c_longlong, dbg_log_allocs), @as(f64, @floatFromInt(dbg_log_allocs * @sizeOf(Log))) * mib, capMib(&c_roots), @as(f64, @floatFromInt(c_deferred.bytes())) * mib, capMib(&c_live_def), capMib(&c_work), capMib(&c_black), capMib(&c_marked), c_ret.n + ret_shared.n + mut.ret_local.n, @as(f64, @floatFromInt(cw_m.bytes())) * mib + capMib(&cw_ends), capMib(&c_dying));
     _ = std.c.printf("epoch: threshold=%zu log_cap=%zu stable=%lld collections=%lld logs_handed=%llu alloc_cuts=%lld max_queued=%zu\n", c_threshold, log_cap.load(.monotonic), @as(c_longlong, c_stable_n), @as(c_longlong, gc_st.collections), @as(c_ulonglong, handed), @as(c_longlong, dbg_alloc_cuts), max_queued);
