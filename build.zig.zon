@@ -5,8 +5,8 @@
     .fingerprint = 0x5820f9161eb201a9,
     .dependencies = .{
         .spindle = .{
-            .url = "https://github.com/pyrlyn/spindle/archive/de138698c7643a2929a0b2c3f18b629d56794dac.tar.gz",
-            .hash = "spindle-0.1.0-heaAMMLwCgCgXRyee4H3Tved2ZhC20_p12iJ1vkCek6I",
+            .url = "https://github.com/pyrlyn/spindle/archive/750fce8ff9431b381f48183533ed4f6c922aee27.tar.gz",
+            .hash = "spindle-0.1.0-heaAMFsYCwDPwV_gMBFyjqliu0gjGERiRdk_OwMhJvPb",
             .lazy = true,
         },
     },

@@ -1433,30 +1433,35 @@ const SpindleMark = if (spindle_enabled) struct {
     var worker_mask: std.atomic.Value(u64) = .init(0);
 
     const Task = struct {
-        input: []const ?*anyopaque = &.{},
         marked: obj.PtrStack = .{},
         hit_stable: bool = false,
         visits: usize = 0,
 
-        pub fn step(self: *Task) spindle.Step {
+        fn visit(self: *Task, input: []const ?*anyopaque, worker: usize) void {
             const tm = travMode();
             const saved = tm.*;
             tm.* = abi.TRAV_SCAN;
             defer tm.* = saved;
             current = self;
             defer current = null;
-            if (spindle.currentWorker()) |worker| {
-                if (worker < 64) _ = worker_mask.fetchOr(@as(u64, 1) << @intCast(worker), .monotonic);
-            }
-            for (self.input) |maybe| {
+            if (worker < 64) _ = worker_mask.fetchOr(@as(u64, 1) << @intCast(worker), .monotonic);
+            for (input) |maybe| {
                 const x = maybe.?;
                 if (@atomicLoad(u64, obj.header(x), .monotonic) & abi.CNT_MASK == 0) continue;
                 self.visits += 1;
                 if (obj.vtab(x).trav) |trav| trav(x, child);
             }
-            return .done;
         }
     };
+
+    const BatchContext = struct {
+        input: []const ?*anyopaque,
+        tasks: []Task,
+    };
+
+    fn visitRange(ctx: BatchContext, range: spindle.Range, worker: usize) void {
+        ctx.tasks[worker].visit(ctx.input[range.start..range.end], worker);
+    }
 
     fn child(t: ?*anyopaque) callconv(.c) void {
         const p = t orelse return;
@@ -1505,23 +1510,23 @@ const SpindleMark = if (spindle_enabled) struct {
     }
 
     fn batch(input: []const ?*anyopaque, tasks: *[max_workers]Task) usize {
-        const n = @min(@min(max_workers, 2 * pool.workers()), (input.len + min_chunk - 1) / min_chunk);
-        const parts = tasks[0..n];
-        for (parts, 0..) |*task, i| {
-            task.input = input[i * input.len / n .. (i + 1) * input.len / n];
+        const parts = tasks[0..pool.workers()];
+        for (parts) |*task| {
             task.hit_stable = false;
             task.visits = 0;
         }
-        if (n > 1) {
-            _ = batches.fetchAdd(1, .monotonic);
-            pool.run(Task, parts, .{ .chunk = 1 }) catch unreachable;
-        } else {
-            _ = parts[0].step();
-        }
+        // Keep the existing collector poll bound; within each batch,
+        // use a direct range callback and one retained stack per worker.
+        // Small tails stay inline, without publishing a job to helpers.
+        const parallel_min = 2 * min_chunk;
+        if (input.len >= parallel_min) _ = batches.fetchAdd(1, .monotonic);
+        pool.runRange(BatchContext, .{ .input = input, .tasks = parts }, input.len, visitRange, .{
+            .grain = min_chunk,
+            .min_parallel_items = parallel_min,
+        }) catch unreachable;
         var visits: usize = 0;
         // Do not mutate c_marked until every input borrow and callback is finished.
         for (parts) |*task| {
-            task.input = &.{};
             obj.PtrStack.moveFrom(&c_marked, &task.marked);
             c_hit_stable = c_hit_stable or task.hit_stable;
             visits += task.visits;
