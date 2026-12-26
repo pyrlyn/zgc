@@ -1397,7 +1397,8 @@ pub fn main() u8 {
         if (comptime @hasDecl(gc, "debugSpindleEnabled")) {
             if (gc.debugSpindleEnabled()) {
                 gc.rt_gc_collect();
-                std.debug.print("spindle MarkGray batches={d} workers_seen={d}\n", .{ gc.debugSpindleBatches(), gc.debugSpindleWorkers() });
+                std.debug.print("spindle MarkGray batches={d} workers_seen={d} serial_full_detections={d}\n", .{ gc.debugSpindleBatches(), gc.debugSpindleWorkers(), gc.debugSpindleSerialFullDetections() });
+                check(gc.debugSpindleSerialFullDetections() > 0, "Spindle explicit full detection uses serial MarkGray");
                 // Run the same full suite with ZGC_THREADS=1 to verify the serial fallback.
                 if (host.getenv_i64("ZGC_THREADS", 4) == 1) {
                     check(gc.debugSpindleBatches() == 0, "Spindle serial fallback");

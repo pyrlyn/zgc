@@ -1429,6 +1429,7 @@ const SpindleMark = if (spindle_enabled) struct {
     var pool: spindle.Pool = undefined;
     threadlocal var current: ?*Task = null;
     var batches: std.atomic.Value(usize) = .init(0);
+    var serial_full_detections: std.atomic.Value(usize) = .init(0);
     var worker_mask: std.atomic.Value(u64) = .init(0);
 
     const Task = struct {
@@ -1565,6 +1566,9 @@ pub fn debugSpindleEnabled() bool {
 }
 pub fn debugSpindleBatches() usize {
     return if (spindle_enabled) SpindleMark.batches.load(.monotonic) else 0;
+}
+pub fn debugSpindleSerialFullDetections() usize {
+    return if (spindle_enabled) SpindleMark.serial_full_detections.load(.monotonic) else 0;
 }
 pub fn debugSpindleWorkers() usize {
     return if (spindle_enabled) @popCount(SpindleMark.worker_mask.load(.monotonic)) else 0;
@@ -1963,7 +1967,9 @@ fn settle(x: *anyopaque) void {
 /// returned before `settle`) and skipped once dead, its children having been released; and whatever
 /// it concludes is only a candidate set, which `validate` frees if no member was touched since it
 /// was first marked.
-fn detect(major: bool) void {
+const DetectionMode = enum { background, explicit_full };
+
+fn detect(major: bool, mode: DetectionMode) void {
     var roots = detectPrepare(major);
     c_hit_stable = false;
     c_detecting = true;
@@ -1973,7 +1979,14 @@ fn detect(major: bool) void {
     // MarkGray is breadth-first over `c_marked`, which holds every object it marked anyway: a
     // separate work stack held them a second time (a list's 10M nodes pushed at once by the array
     // holding them: 80 MiB more in an exit drain).
-    const parallel_visits: ?i64 = if (spindle_enabled) SpindleMark.mark(&roots) else null;
+    // Explicit full-cycle collection is synchronous: unlike background
+    // detection, additional worker batches cannot overlap mutator work.
+    // Reuse the serial traversal and plain collector-owned header writes.
+    // Background major marking may still use the opt-in pool.
+    if (spindle_enabled and mode == .explicit_full) {
+        _ = SpindleMark.serial_full_detections.fetchAdd(1, .monotonic);
+    }
+    const parallel_visits: ?i64 = if (spindle_enabled and mode == .background) SpindleMark.mark(&roots) else null;
     var i: usize = 0;
     if (parallel_visits) |visits| {
         c_traversed += visits;
@@ -2070,7 +2083,7 @@ fn fullCycle() void {
     while (true) {
         var freed = validateReady(0, true);
         if (c_roots.len != 0 or c_deferred.len != 0 or c_live_def.len != 0) {
-            detect(true);
+            detect(true, .explicit_full);
             freed += validateReady(0, true);
         }
         gc_st.reclaimed += @intCast(freed);
@@ -2105,7 +2118,7 @@ fn detectAdaptive(major: bool) void {
     if (major) dbg_majors += 1;
     const m0 = c_found;
     const w0 = c_traversed;
-    detect(major);
+    detect(major, .background);
     gc_st.collections += 1;
     const found = c_found - m0;
     const work = c_traversed - w0;
@@ -2497,7 +2510,7 @@ pub export fn rt_gc_stats(out: *abi.Stats) void {
 }
 
 fn epochDebug() void {
-    if (spindle_enabled) _ = std.c.printf("epoch: spindle mark batches=%zu workers_seen=%zu\n", debugSpindleBatches(), debugSpindleWorkers());
+    if (spindle_enabled) _ = std.c.printf("epoch: spindle mark batches=%zu workers_seen=%zu serial_full_detections=%zu\n", debugSpindleBatches(), debugSpindleWorkers(), debugSpindleSerialFullDetections());
     const mib = 1.0 / 1048576.0;
     _ = std.c.printf("epoch: mem MiB slabs=%.2f logs=%lld(%.2f) stacks(cap) roots=%.2f deferred=%.2f live_def=%.2f work=%.2f black=%.2f marked=%.2f ret-pending=%zu cw=%.2f dying=%.2f\n", @as(f64, @floatFromInt(dbg_slab_bytes)) * mib, @as(c_longlong, dbg_log_allocs), @as(f64, @floatFromInt(dbg_log_allocs * @sizeOf(Log))) * mib, capMib(&c_roots), @as(f64, @floatFromInt(c_deferred.bytes())) * mib, capMib(&c_live_def), capMib(&c_work), capMib(&c_black), capMib(&c_marked), c_ret.n + ret_shared.n + mut.ret_local.n, @as(f64, @floatFromInt(cw_m.bytes())) * mib + capMib(&cw_ends), capMib(&c_dying));
     _ = std.c.printf("epoch: threshold=%zu log_cap=%zu stable=%lld collections=%lld logs_handed=%llu alloc_cuts=%lld max_queued=%zu\n", c_threshold, log_cap.load(.monotonic), @as(c_longlong, c_stable_n), @as(c_longlong, gc_st.collections), @as(c_ulonglong, handed), @as(c_longlong, dbg_alloc_cuts), max_queued);

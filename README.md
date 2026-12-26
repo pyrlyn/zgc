@@ -92,7 +92,8 @@ Language-specific integration tests belong in their consuming projects. In parti
 The default Epoch implementation stays single-collector-thread and does not
 fetch Spindle. An opt-in native build with `-Depoch-spindle=true` pins the
 Apache-2.0 Spindle package to an exact commit and uses its persistent
-state-machine pool for bounded major MarkGray batches. Set `ZGC_THREADS=1`
+state-machine pool for bounded background major MarkGray batches. Synchronous
+full-cycle collection retains Epoch’s serial MarkGray path. Set `ZGC_THREADS=1`
 to keep the serial path; higher values include the collector and helpers.
 Scan, log application, validation, object destruction and the C ABI remain
 unchanged. Requires thread-safe traversal callbacks as for concurrent Epoch;
