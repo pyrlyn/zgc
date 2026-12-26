@@ -65,11 +65,19 @@ jobs:
         with:
           version: "2026.12.9"
       - run: python3 scripts/test_release_version.py
+      - run: python3 scripts/test_benchmark_repro.py
       - run: zig version
       - run: zig build test --summary all
       - run: zig build test -Dleakcheck --summary all
       - run: zig build test -Dpool --summary all
       - run: zig build test -Dplain-malloc --summary all
+      - run: python3 scripts/fetch_spindle.py
+      - run: zig build test -Dgc=epoch -Depoch-spindle=true --summary all
+        env:
+          ZGC_THREADS: "1"
+      - run: zig build test -Dgc=epoch -Depoch-spindle=true -Dleakcheck --summary all
+        env:
+          ZGC_THREADS: "4"
       - run: zig build test -Dgc=perceus -Dperceus-generations=false --summary all
       - run: zig build test -Dgc=perceus -Dperceus-generations=false -Dleakcheck --summary all
       - run: zig build test -Dgc=perceus -Dperceus-generations=false -Dpool --summary all

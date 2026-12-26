@@ -74,6 +74,7 @@ The native Zig suite is standalone in this repository (official Zig **0.17.1**):
 zig version                         # must print 0.17.1
 zig build test                      # native suite, all collectors, plus gc-libs / gc-bc / runtime_host link
 zig build test -Dgc=perceus         # one collector
+ZGC_THREADS=4 zig build test -Dgc=epoch -Depoch-spindle=true # experimental native MarkGray backend
 zig build test -Dgc=perceus -Dperceus-generations=false # explicit embedded metadata mode
 zig build test -Dleakcheck          # region tags, counters, traversal validation
 zig build test -Dpool               # pool the RC region natively
@@ -85,6 +86,23 @@ zig build --release=fast
 ```
 
 Language-specific integration tests belong in their consuming projects. In particular, the Kotlin fixtures and compiler-based harnesses are maintained in [ZKotlin native/gc/c](https://github.com/pyrlyn/zkotlin/tree/main/native/gc/c). Existing consumer pins remain immutable; update them through tested consumer PRs.
+
+### Experimental native Epoch/Spindle backend
+
+The default Epoch implementation stays single-collector-thread and does not
+fetch Spindle. An opt-in native build with `-Depoch-spindle=true` pins the
+Apache-2.0 Spindle package to an exact commit and uses its persistent
+state-machine pool for bounded background major MarkGray ranges, selected
+by measured work and a conservative cost policy. Synchronous full-cycle
+collection retains Epoch’s serial MarkGray path. Set `ZGC_THREADS=1`
+to keep the serial path; higher values include the collector and helpers.
+Scan, log application, validation, object destruction and the C ABI remain
+unchanged. Requires thread-safe traversal callbacks as for concurrent Epoch;
+this is not a new default or a performance guarantee. If Zig 0.17.1 cannot
+fetch the immutable package URL, run `python3 scripts/fetch_spindle.py` from
+the checkout to prewarm and verify its package cache, then repeat the build. See
+[initial experiment](docs/benchmarks/ZGC-SPINDLE.md) and
+[adaptive follow-up](docs/benchmarks/ZGC-SPINDLE-ADAPTIVE.md).
 
 ### Embedded Zig Perceus header metadata
 

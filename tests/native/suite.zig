@@ -21,7 +21,8 @@ fn objFree(p: ?*anyopaque) callconv(.c) void {
     gc.rt_free_trace(p, @sizeOf(Obj));
 }
 fn objTrav(p: ?*anyopaque, f: ?abi.VisitFn) callconv(.c) void {
-    f.?(@as(*Obj, @ptrCast(@alignCast(p))).next);
+    const o: *Obj = @ptrCast(@alignCast(p));
+    f.?(if (gc.caps.deferred) @atomicLoad(?*Obj, &o.next, .acquire) else o.next);
 }
 fn objRelo(_: ?*anyopaque) callconv(.c) void {
     relo_calls += 1;
@@ -565,6 +566,10 @@ fn deferredStress(poll_steps: u32, major: bool, iters: usize) void {
     gc.rt_gc_collect();
     gc.debugSetPollSteps(poll_steps);
     gc.debugForceMajor(major);
+    // Exercise actual parallel marking under the dedicated stress fixture
+    // independently of the adaptive cost decision.
+    if (comptime @hasDecl(gc, "debugSpindleForceParallel")) gc.debugSpindleForceParallel(major and poll_steps == 0);
+
     const ids0 = stress_ids;
     const freed0 = stress_freed;
     var heads: [STRESS_SLOTS]*Obj = undefined;
@@ -626,6 +631,7 @@ fn deferredStress(poll_steps: u32, major: bool, iters: usize) void {
     check(stress_bad == 0, "stress: no object freed twice or while reachable");
     gc.debugSetPollSteps(0);
     gc.debugForceMajor(false);
+    if (comptime @hasDecl(gc, "debugSpindleForceParallel")) gc.debugSpindleForceParallel(false);
 }
 
 const FANOUT = 64;
@@ -1393,6 +1399,20 @@ pub fn main() u8 {
         deferredStress(3, false, 150_000);
         deferredStress(0, false, 400_000);
         deferredStress(0, true, 400_000);
+        if (comptime @hasDecl(gc, "debugSpindleEnabled")) {
+            if (gc.debugSpindleEnabled()) {
+                gc.rt_gc_collect();
+                std.debug.print("spindle MarkGray batches={d} workers_seen={d} serial_full_detections={d}\n", .{ gc.debugSpindleBatches(), gc.debugSpindleWorkers(), gc.debugSpindleSerialFullDetections() });
+                check(gc.debugSpindleSerialFullDetections() > 0, "Spindle explicit full detection uses serial MarkGray");
+                // Run the same full suite with ZGC_THREADS=1 to verify the serial fallback.
+                if (host.getenv_i64("ZGC_THREADS", 4) == 1) {
+                    check(gc.debugSpindleBatches() == 0, "Spindle serial fallback");
+                } else if (host.getenv_i64("ZGC_THREADS", 0) > 1) {
+                    check(gc.debugSpindleBatches() > 0, "Spindle parallel marking executed");
+                    check(gc.debugSpindleWorkers() > 1, "Spindle marking used distinct workers");
+                }
+            }
+        }
     } else {
         acyclicChain();
         sharedSurvives();

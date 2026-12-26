@@ -1,8 +1,10 @@
 //! Epoch collector: deferred RC + concurrent cycle collection.
 //! Port of `epoch/gc.c` (Bacon & Rajan concurrent trial deletion). Parallel
 //! MarkGray/Scan helpers, incremental major, side-minor and early-validation
-//! are implemented on one collector thread (equivalent to ZGC_THREADS=1 /
-//! ZGC_INC_MAJOR=0). Semantics of logs, CRC trial deletion, Sigma/Delta,
+//! use a single collector thread by default (equivalent to ZGC_THREADS=1 /
+//! ZGC_INC_MAJOR=0). The explicit native epoch-spindle build mode experiments
+//! with bounded MarkGray batches only; Scan and validation remain serial.
+//! Semantics of logs, CRC trial deletion, Sigma/Delta,
 //! generations, return-to-mutator and exit drain match the C.
 //!
 //! Where it differs from C (docs/zig-port.md): the collector never makes the mutator wait for a
@@ -14,6 +16,9 @@ const abi = @import("zgc");
 const host = @import("host");
 const obj = @import("common/object.zig");
 const regions = @import("common/regions.zig");
+const host_options = @import("host_options");
+const spindle_enabled = if (@hasDecl(host_options, "epoch_spindle")) host_options.epoch_spindle else false;
+const spindle = if (spindle_enabled) @import("spindle").state_machine else struct {};
 
 pub const name = "epoch";
 pub const caps = .{ .cycles = true, .precise = true, .asan = true, .deferred = true };
@@ -1409,6 +1414,180 @@ fn mgChild(t: ?*anyopaque) callconv(.c) void {
     obj.header(p).* = h;
 }
 
+/// Optional native batch marking. Only the collector starts or drives the pool.
+/// Helpers may inspect traced edges and atomically mark headers, but do not
+/// apply logs, traverse for release, return objects, or mutate collector stacks.
+/// The collector merges all newly pinned objects before any log is applied.
+const SpindleMark = if (spindle_enabled) struct {
+    const max_workers = 16;
+    const min_roots = 2048;
+    const min_chunk = 256;
+    const batch_size = POLL_STEPS;
+    var initialized = false;
+    var configured_once = false;
+    var io: std.Io.Threaded = undefined;
+    var pool: spindle.Pool = undefined;
+    threadlocal var current: ?*Task = null;
+    var batches: std.atomic.Value(usize) = .init(0);
+    var serial_full_detections: std.atomic.Value(usize) = .init(0);
+    var policy_serial_detections: std.atomic.Value(usize) = .init(0);
+    var policy: @import("common/spindle_policy.zig").Policy = .{};
+    var force_parallel_test: std.atomic.Value(bool) = .init(false);
+    var worker_mask: std.atomic.Value(u64) = .init(0);
+
+    const Task = struct {
+        marked: obj.PtrStack = .{},
+        hit_stable: bool = false,
+        visits: usize = 0,
+
+        fn visit(self: *Task, input: []const ?*anyopaque, worker: usize) void {
+            const tm = travMode();
+            const saved = tm.*;
+            tm.* = abi.TRAV_SCAN;
+            defer tm.* = saved;
+            current = self;
+            defer current = null;
+            if (worker < 64) _ = worker_mask.fetchOr(@as(u64, 1) << @intCast(worker), .monotonic);
+            for (input) |maybe| {
+                const x = maybe.?;
+                if (@atomicLoad(u64, obj.header(x), .monotonic) & abi.CNT_MASK == 0) continue;
+                self.visits += 1;
+                if (obj.vtab(x).trav) |trav| trav(x, child);
+            }
+        }
+    };
+
+    const BatchContext = struct {
+        input: []const ?*anyopaque,
+        tasks: []Task,
+    };
+
+    fn visitRange(ctx: BatchContext, range: spindle.Range, worker: usize) void {
+        ctx.tasks[worker].visit(ctx.input[range.start..range.end], worker);
+    }
+
+    fn child(t: ?*anyopaque) callconv(.c) void {
+        const p = t orelse return;
+        if (!isTraced(p)) return;
+        const local = current.?;
+        const header = obj.header(p);
+        var h = @atomicLoad(u64, header, .monotonic);
+        while (true) {
+            if (h & (CAND_BIT | DEAD_BIT) != 0) return;
+            if (!c_major and h & STABLE_BIT != 0) {
+                local.hit_stable = true;
+                return;
+            }
+            const first = h & MARKED_BIT == 0;
+            var next = h;
+            if (next & CRC_MASK != CRC_MASK) next += @as(u64, 1) << CRC_SHIFT;
+            if (first) next = (next & ~(abi.COLOR_MASK | DIRTY_BIT)) | (@as(u64, obj.GRAY) << abi.COLOR_SHIFT) | MARKED_BIT;
+            if (@cmpxchgWeak(u64, header, h, next, .monotonic, .monotonic)) |actual| {
+                h = actual;
+                continue;
+            }
+            if (first) local.marked.push(p);
+            return;
+        }
+    }
+
+    fn start() bool {
+        if (!configured_once) {
+            configured_once = true;
+            const configured = host.getenv_i64("ZGC_THREADS", @intCast(@min(std.Thread.getCpuCount() catch 1, 4)));
+            const threads: usize = @intCast(@min(@max(configured, 1), max_workers));
+            if (threads < 2) return false;
+            io = .init(std.heap.c_allocator, .{});
+            pool.init(io.io(), .{ .threads = threads });
+            initialized = true;
+        }
+        return initialized and pool.workers() > 1;
+    }
+
+    fn deinit() void {
+        if (!initialized) return;
+        pool.deinit();
+        io.deinit();
+        initialized = false;
+        configured_once = false;
+    }
+
+    fn batch(input: []const ?*anyopaque, tasks: *[max_workers]Task) usize {
+        const parts = tasks[0..pool.workers()];
+        for (parts) |*task| {
+            task.hit_stable = false;
+            task.visits = 0;
+        }
+        // Keep the existing collector poll bound; within each batch,
+        // use a direct range callback and one retained stack per worker.
+        // Small tails stay inline, without publishing a job to helpers.
+        const parallel_min = 2 * min_chunk;
+        if (input.len >= parallel_min) _ = batches.fetchAdd(1, .monotonic);
+        pool.runRange(BatchContext, .{ .input = input, .tasks = parts }, input.len, visitRange, .{
+            .grain = min_chunk,
+            .min_parallel_items = parallel_min,
+        }) catch unreachable;
+        var visits: usize = 0;
+        // Do not mutate c_marked until every input borrow and callback is finished.
+        for (parts) |*task| {
+            obj.PtrStack.moveFrom(&c_marked, &task.marked);
+            c_hit_stable = c_hit_stable or task.hit_stable;
+            visits += task.visits;
+        }
+        c_steps +|= @intCast(visits);
+        if (c_steps >= c_poll_at) poll();
+        return visits;
+    }
+
+    fn nextBatch(remaining: usize) usize {
+        // Respect the existing collector polling interval, including work
+        // already done before this detection. Never poll during helper tasks.
+        if (c_steps >= c_poll_at) poll();
+        return @min(remaining, @min(batch_size, @as(usize, c_poll_at - c_steps)));
+    }
+
+    fn mark(roots: *const obj.PtrStack) ?i64 {
+        // Keep small/minor detections and fine-grained debug polling serial.
+        if (!c_major or roots.len < min_roots or poll_steps < batch_size or !start()) return null;
+        var tasks: [max_workers]Task = @splat(.{});
+        defer for (&tasks) |*task| task.marked.deinit();
+        var visits: usize = 0;
+        var i: usize = 0;
+        while (i < roots.len) {
+            const n = nextBatch(roots.len - i);
+            visits += batch(roots.items[i..][0..n], &tasks);
+            i += n;
+        }
+        i = 0;
+        while (i < c_marked.len) {
+            const n = nextBatch(c_marked.len - i);
+            visits += batch(c_marked.items[i..][0..n], &tasks);
+            i += n;
+        }
+        return @intCast(visits);
+    }
+} else struct {};
+
+/// Native test/diagnostic counters; only read after a full drain.
+pub fn debugSpindleEnabled() bool {
+    return spindle_enabled;
+}
+pub fn debugSpindleBatches() usize {
+    return if (spindle_enabled) SpindleMark.batches.load(.monotonic) else 0;
+}
+pub fn debugSpindleSerialFullDetections() usize {
+    return if (spindle_enabled) SpindleMark.serial_full_detections.load(.monotonic) else 0;
+}
+pub fn debugSpindlePolicySerialDetections() usize {
+    return if (spindle_enabled) SpindleMark.policy_serial_detections.load(.monotonic) else 0;
+}
+pub fn debugSpindleForceParallel(on: bool) void {
+    if (spindle_enabled) SpindleMark.force_parallel_test.store(on, .monotonic);
+}
+pub fn debugSpindleWorkers() usize {
+    return if (spindle_enabled) @popCount(SpindleMark.worker_mask.load(.monotonic)) else 0;
+}
+
 fn sbChild(t: ?*anyopaque) callconv(.c) void {
     const p = t orelse return;
     if (!isTraced(p)) return;
@@ -1802,7 +1981,9 @@ fn settle(x: *anyopaque) void {
 /// returned before `settle`) and skipped once dead, its children having been released; and whatever
 /// it concludes is only a candidate set, which `validate` frees if no member was touched since it
 /// was first marked.
-fn detect(major: bool) void {
+const DetectionMode = enum { background, explicit_full };
+
+fn detect(major: bool, mode: DetectionMode) void {
     var roots = detectPrepare(major);
     c_hit_stable = false;
     c_detecting = true;
@@ -1812,23 +1993,49 @@ fn detect(major: bool) void {
     // MarkGray is breadth-first over `c_marked`, which holds every object it marked anyway: a
     // separate work stack held them a second time (a list's 10M nodes pushed at once by the array
     // holding them: 80 MiB more in an exit drain).
-    var visits: i64 = 0;
-    var traced: usize = 0;
-    var i: usize = 0;
-    while (i < roots.len) : (i += 1) {
-        var x = roots.at(i).?;
-        while (true) {
-            if (obj.refCount(x) != 0) {
-                visits += 1;
-                if (obj.vtab(x).trav) |trav| trav(x, mgChild);
-                tick();
-            }
-            if (traced == c_marked.len) break;
-            x = c_marked.at(traced).?;
-            traced += 1;
-        }
+    // Explicit full-cycle collection is synchronous: unlike background
+    // detection, additional worker batches cannot overlap mutator work.
+    // Reuse the serial traversal and plain collector-owned header writes.
+    // Background major marking may still use the opt-in pool.
+    if (spindle_enabled and mode == .explicit_full) {
+        _ = SpindleMark.serial_full_detections.fetchAdd(1, .monotonic);
     }
-    c_traversed += visits;
+    const sample = spindle_enabled and mode == .background and major and
+        roots.len >= 2048 and poll_steps >= POLL_STEPS;
+    const mark_t0 = if (sample) host.rt_nanos() else 0;
+    const mark_visits0 = c_traversed;
+    const want_parallel = if (spindle_enabled and sample)
+        SpindleMark.force_parallel_test.load(.monotonic) or SpindleMark.policy.useParallel(roots.len)
+    else
+        false;
+    const parallel_visits: ?i64 = if (spindle_enabled and want_parallel) SpindleMark.mark(&roots) else null;
+    if (spindle_enabled and sample and parallel_visits == null) {
+        _ = SpindleMark.policy_serial_detections.fetchAdd(1, .monotonic);
+    }
+    var i: usize = 0;
+    if (parallel_visits) |visits| {
+        c_traversed += visits;
+    } else {
+        var visits: i64 = 0;
+        var traced: usize = 0;
+        while (i < roots.len) : (i += 1) {
+            var x = roots.at(i).?;
+            while (true) {
+                if (obj.refCount(x) != 0) {
+                    visits += 1;
+                    if (obj.vtab(x).trav) |trav| trav(x, mgChild);
+                    tick();
+                }
+                if (traced == c_marked.len) break;
+                x = c_marked.at(traced).?;
+                traced += 1;
+            }
+        }
+        c_traversed += visits;
+    }
+    if (spindle_enabled and sample) {
+        SpindleMark.policy.observe(roots.len, @intCast(c_traversed - mark_visits0), host.rt_nanos() - mark_t0, parallel_visits != null);
+    }
     // Scan, in MarkGray's order: every object it can color is a root or in `c_marked` (only MarkGray
     // makes objects gray), so it goes down those two lists instead of from the roots depth first
     // (C, Bacon & Rajan): a white object's children are not traversed, which on garbage was one more
@@ -1904,7 +2111,7 @@ fn fullCycle() void {
     while (true) {
         var freed = validateReady(0, true);
         if (c_roots.len != 0 or c_deferred.len != 0 or c_live_def.len != 0) {
-            detect(true);
+            detect(true, .explicit_full);
             freed += validateReady(0, true);
         }
         gc_st.reclaimed += @intCast(freed);
@@ -1939,7 +2146,7 @@ fn detectAdaptive(major: bool) void {
     if (major) dbg_majors += 1;
     const m0 = c_found;
     const w0 = c_traversed;
-    detect(major);
+    detect(major, .background);
     gc_st.collections += 1;
     const found = c_found - m0;
     const work = c_traversed - w0;
@@ -2008,6 +2215,7 @@ fn sweepDeferred() void {
 var coll_tm: *c_int = undefined;
 
 fn collectorMain() void {
+    defer if (spindle_enabled) SpindleMark.deinit();
     coll_tm = travMode();
     lock();
     while (true) {
@@ -2330,6 +2538,7 @@ pub export fn rt_gc_stats(out: *abi.Stats) void {
 }
 
 fn epochDebug() void {
+    if (spindle_enabled) _ = std.c.printf("epoch: spindle mark batches=%zu workers_seen=%zu serial_full_detections=%zu policy_serial_detections=%zu\n", debugSpindleBatches(), debugSpindleWorkers(), debugSpindleSerialFullDetections(), debugSpindlePolicySerialDetections());
     const mib = 1.0 / 1048576.0;
     _ = std.c.printf("epoch: mem MiB slabs=%.2f logs=%lld(%.2f) stacks(cap) roots=%.2f deferred=%.2f live_def=%.2f work=%.2f black=%.2f marked=%.2f ret-pending=%zu cw=%.2f dying=%.2f\n", @as(f64, @floatFromInt(dbg_slab_bytes)) * mib, @as(c_longlong, dbg_log_allocs), @as(f64, @floatFromInt(dbg_log_allocs * @sizeOf(Log))) * mib, capMib(&c_roots), @as(f64, @floatFromInt(c_deferred.bytes())) * mib, capMib(&c_live_def), capMib(&c_work), capMib(&c_black), capMib(&c_marked), c_ret.n + ret_shared.n + mut.ret_local.n, @as(f64, @floatFromInt(cw_m.bytes())) * mib + capMib(&cw_ends), capMib(&c_dying));
     _ = std.c.printf("epoch: threshold=%zu log_cap=%zu stable=%lld collections=%lld logs_handed=%llu alloc_cuts=%lld max_queued=%zu\n", c_threshold, log_cap.load(.monotonic), @as(c_longlong, c_stable_n), @as(c_longlong, gc_st.collections), @as(c_ulonglong, handed), @as(c_longlong, dbg_alloc_cuts), max_queued);
