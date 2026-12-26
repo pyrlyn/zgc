@@ -119,7 +119,11 @@ variants). Compile the original C driver and measurement host in
 [spindle-adaptive](spindle-adaptive/) against each library:
 
     gcc -O3 -DDEFERRED -I"$BASE" "$BASE/bench/workloads/workloads.c"         docs/benchmarks/spindle-adaptive/standalone_host_phase.c         "$TREE/zig-out/lib/libgc-epoch.a" -o "$BIN" -lpthread -lm
-    python3 docs/benchmarks/spindle-adaptive/paired.py         --base "$BASE_BIN" --parallel "$OLD_BIN" --candidate "$FINAL_BIN" --out result.json
+    # In a fresh directory, stage trusted executables with fixed names:
+    cp "$BASE_BIN" workloads-repo
+    cp "$OLD_BIN" workloads-candidate
+    cp "$FINAL_BIN" workloads-adaptive
+    taskset -c 2-6 python3 "$FINAL/docs/benchmarks/spindle-epoch/paired-run.py" adaptive
 
 The focused background test patches are measurement-only. In separate clean
 worktrees apply the corresponding background-base/hybrid/bulk/adaptive.patch
@@ -127,7 +131,11 @@ to the exact source revisions listed above, then build:
 
     zig build background-major-probe -Dgc=epoch -Doptimize=ReleaseFast
     # For the hybrid, bulk and adaptive worktrees append -Depoch-spindle=true.
-    python3 docs/benchmarks/spindle-adaptive/background-paired.py         --base "$BASE/zig-out/bin/gc-test-epoch"         --bulk "$BULK/zig-out/bin/gc-test-epoch"         --adaptive "$FINAL/zig-out/bin/gc-test-epoch" --out background.json
+    # In a fresh directory, stage trusted executables with fixed names:
+    cp "$BASE/zig-out/bin/gc-test-epoch" background-base
+    cp "$BULK/zig-out/bin/gc-test-epoch" background-bulk
+    cp "$FINAL/zig-out/bin/gc-test-epoch" background-adaptive
+    taskset -c 2-6 python3 "$FINAL/docs/benchmarks/spindle-adaptive/background-paired.py" adaptive
 
 Raw: [final standard](spindle-adaptive/final-adaptive.json),
 [forced background](spindle-adaptive/background-forced.json),

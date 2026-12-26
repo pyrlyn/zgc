@@ -99,12 +99,12 @@ gcc -O3 -DDEFERRED -I"$BASE" "$BASE/bench/workloads/workloads.c" \
     "$BASE/common/standalone_host.c" "$TREE/zig-out/lib/libgc-epoch.a" \
     -o "$BIN_DIR/workloads-repo" -lpthread -lm
 # Repeat with TREE pointing to v1 and v2, names workloads-candidate and workloads-v2.
-python3 docs/benchmarks/spindle-epoch/paired-v1.py --bin-dir "$BIN_DIR" --out v1.json
-python3 docs/benchmarks/spindle-epoch/paired-v2.py --bin-dir "$BIN_DIR" --out v2.json
+(cd "$BIN_DIR" && taskset -c 2-6 python3 "$CANDIDATE/docs/benchmarks/spindle-epoch/paired-run.py" v1)
+(cd "$BIN_DIR" && taskset -c 2-6 python3 "$CANDIDATE/docs/benchmarks/spindle-epoch/paired-run.py" v2)
 ```
 
-Use `--cpus` and `--rounds` for a different affinity or sample size. Each
-script records actual output, rejects failed invocations and checksum mismatch,
+Use external taskset and `--rounds` for a different affinity or sample size.
+Run from a fresh directory containing the fixed trusted binary names. The runner records actual output, rejects failed invocations and checksum mismatch,
 and preserves incremental results. The original run's binaries SHA-256:
 
 - baseline: `60d1191a6ada61bedf0fd210123f3216236925e9fc6c7302dab9965fba03a3e4`

@@ -6,7 +6,6 @@ a nested archive cache-repack problem observed in an isolated Linux run.
 """
 from __future__ import annotations
 
-import argparse
 from pathlib import Path, PurePosixPath
 import re
 import subprocess
@@ -15,33 +14,38 @@ import tempfile
 
 
 def flatten(source: Path, target: Path) -> None:
-    with tarfile.open(source, "r:gz") as inp, tarfile.open(target, "w:gz") as out:
-        prefix: str | None = None
-        for member in inp:
-            path = PurePosixPath(member.name)
-            if path.is_absolute() or ".." in path.parts or not path.parts:
-                raise ValueError(f"unsafe archive path: {member.name}")
-            if prefix is None:
-                prefix = path.parts[0]
-            if path.parts[0] != prefix:
-                raise ValueError("expected one archive root")
-            if len(path.parts) == 1:
-                if not member.isdir():
+    # Extract only ordinary files/directories in a fresh temporary tree.
+    # Python's data filter rejects traversal and unsafe links in addition
+    # to our stricter single-root/no-link contract.
+    with tempfile.TemporaryDirectory(prefix="zgc-spindle-unpack-") as tmp:
+        directory = Path(tmp)
+        with tarfile.open(source, "r:gz") as inp:
+            members = inp.getmembers()
+            prefix: str | None = None
+            for member in members:
+                path = PurePosixPath(member.name)
+                if path.is_absolute() or ".." in path.parts or not path.parts:
+                    raise ValueError(f"unsafe archive path: {member.name}")
+                if prefix is None:
+                    prefix = path.parts[0]
+                if path.parts[0] != prefix:
+                    raise ValueError("expected one archive root")
+                if len(path.parts) == 1 and not member.isdir():
                     raise ValueError("expected root directory")
-                continue
-            if not (member.isfile() or member.isdir()):
-                raise ValueError(f"unsupported archive entry: {member.name}")
-            data = inp.extractfile(member) if member.isfile() else None
-            member.name = str(PurePosixPath(*path.parts[1:]))
-            out.addfile(member, data)
-            if data is not None:
-                data.close()
+                if not (member.isfile() or member.isdir()):
+                    raise ValueError(f"unsupported archive entry: {member.name}")
+            if prefix is None:
+                raise ValueError("empty archive")
+            inp.extractall(directory, members=members, filter="data")
+        roots = list(directory.iterdir())
+        if len(roots) != 1 or not roots[0].is_dir():
+            raise ValueError("expected one archive root")
+        with tarfile.open(target, "w:gz") as out:
+            for entry in sorted(roots[0].iterdir()):
+                out.add(entry, arcname=entry.name)
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--zig", default="zig")
-    args = parser.parse_args()
     text = (Path(__file__).resolve().parents[1] / "build.zig.zon").read_text()
     match = re.search(
         r'\.spindle\s*=\s*\.\{\s*\.url\s*=\s*"(https://github\.com/pyrlyn/spindle/archive/[a-f0-9]{40}\.tar\.gz)"\s*,\s*\.hash\s*=\s*"(spindle-[^"]+)"',
@@ -59,7 +63,7 @@ def main() -> None:
         )
         flatten(archive, flat)
         result = subprocess.run(
-            [args.zig, "fetch", str(flat)], check=True, text=True, stdout=subprocess.PIPE
+            ["zig", "fetch", str(flat)], check=True, text=True, stdout=subprocess.PIPE
         )
         actual = result.stdout.strip()
         if actual != expected:
