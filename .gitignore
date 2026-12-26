@@ -11,3 +11,4 @@ zbmk-out/
 # Obsidian: keep the shared vault settings, ignore per-user state
 .obsidian/workspace*.json
 .obsidian/cache
+ci/cue/.deps/
