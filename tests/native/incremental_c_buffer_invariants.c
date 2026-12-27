@@ -1,4 +1,5 @@
-/* Check the deferred-set cleanup classification without freeing objects. */
+/* Check the deferred-set cleanup classification without freeing objects, and the step budget from
+ * ZGC_BUDGET_US. */
 #include "../../incremental/gc.c"
 #include <assert.h>
 
@@ -27,6 +28,17 @@ int main(void) {
     }
     assert(seen_purple == 1 && seen_zero == 1);
     ps_clear(&cc_deferred); /* no synthetic metadata is passed to collector callbacks */
+    /* ZGC_BUDGET_US past INT64_MAX / 1000 saturates instead of overflowing the product. */
+    setenv("ZGC_BUDGET_US", "9223372036854775807", 1);
+    cc_budget_ns = -1;
+    assert(budget_ns() == INT64_MAX);
+    setenv("ZGC_BUDGET_US", "250", 1);
+    cc_budget_ns = -1;
+    assert(budget_ns() == 250000);
+    assert(zgc_us_to_ns(INT64_MIN) == INT64_MIN && zgc_us_to_ns(-2) == -2000);
+    unsetenv("ZGC_BUDGET_US");
+    cc_budget_ns = -1;
+    assert(budget_ns() == CC_DEFAULT_BUDGET_US * 1000);
     puts("C incremental deferred-buffer invariant OK");
     return 0;
 }

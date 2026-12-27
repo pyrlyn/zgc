@@ -197,7 +197,7 @@ static size_t collect_slice(void **roots, size_t n, int with_set) {
 static int64_t budget_ns(void) {
     if (cc_budget_ns < 0) {
         const char *env = getenv("ZGC_BUDGET_US");
-        cc_budget_ns = (env && *env ? atoll(env) : CC_DEFAULT_BUDGET_US) * 1000;
+        cc_budget_ns = zgc_us_to_ns(env && *env ? atoll(env) : CC_DEFAULT_BUDGET_US);
     }
     return cc_budget_ns;
 }

@@ -29,6 +29,14 @@ enum {
 #define COLOR_MASK (3ULL << ZGC_COLOR_SHIFT)
 #define VTAB_OFFSET 8 /* byte offset of the vtable pointer (word 1) */
 
+/* A ZGC_*_US environment value in nanoseconds. The product saturates like the Zig port's `*|`:
+ * `atoll(e) * 1000` overflows int64_t (undefined behavior) for values past about 9.2e15 us. */
+static inline int64_t zgc_us_to_ns(long long us) {
+    if (us > INT64_MAX / 1000) return INT64_MAX;
+    if (us < INT64_MIN / 1000) return INT64_MIN;
+    return (int64_t)us * 1000;
+}
+
 typedef zgc_visit_fn visit_fn;
 typedef ZgcVTab VTab;
 
