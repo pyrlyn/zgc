@@ -55,6 +55,10 @@ Map of the notes in this vault. The repository root is the vault; notes live in 
 - [[artifacts/macos-local/README|artifacts/macos-local/]]: destination for local Mac results.
 - [[artifacts/macos-local/c-reported/README|artifacts/macos-local/c-reported/]]: Mac C medians.
 
+## Reviews
+
+- [[2026-12-27-review-notes|Review notes (Dec 27)]]: remarks from the third review pass.
+
 ## Root files
 
 - [README](../README.md): benchmarks summary, collector table, environment variables, releasing.
