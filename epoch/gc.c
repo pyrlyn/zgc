@@ -507,7 +507,7 @@ static void handoff(void) {
     if (!max_queued) {
         const char *e = getenv("ZGC_MAX_QUEUED");
         if (e && atoi(e) > 0) { max_queued = (size_t)atoi(e); q_fixed = 1; } else max_queued = Q_ADAPT_START;
-        e = getenv("ZGC_TARGET_PAUSE_US"); q_target_ns = (e && *e ? atoll(e) : 3000) * 1000;   /* ZGC_TARGET_PAUSE_US, default 3 ms */
+        e = getenv("ZGC_TARGET_PAUSE_US"); q_target_ns = zgc_us_to_ns(e && *e ? atoll(e) : 3000);   /* ZGC_TARGET_PAUSE_US, default 3 ms */
     }
     if (major_slack < 0) { const char *e = getenv("ZGC_MAJOR_SLACK"); major_slack = e && *e ? atoi(e) : 1; if (major_slack < 1) major_slack = 1; }
     /* a major detection is one long collector step: let the queue grow (bounded) instead of stopping the
@@ -596,7 +596,7 @@ __attribute__((noinline)) static void boundary(void) {
     int64_t t0 = rt_nanos();
     ep_epochs++;
     handoff();
-    if (free_budget_ns < 0) { const char *e = getenv("ZGC_FREE_BUDGET_US"); free_budget_ns = e && *e ? atoll(e) * 1000 : (q_target_ns / 2 > FREE_BUDGET_MIN_NS ? q_target_ns / 2 : FREE_BUDGET_MIN_NS); }
+    if (free_budget_ns < 0) { const char *e = getenv("ZGC_FREE_BUDGET_US"); free_budget_ns = e && *e ? zgc_us_to_ns(atoll(e)) : (q_target_ns / 2 > FREE_BUDGET_MIN_NS ? q_target_ns / 2 : FREE_BUDGET_MIN_NS); }
     if (boundary_keep < 0) { const char *e = getenv("ZGC_BOUNDARY_KEEP"); boundary_keep = e && *e ? atoll(e) : BOUNDARY_KEEP_DEFAULT; if (boundary_keep < 0) boundary_keep = 0; }
     process_returns(free_budget_ns, t0, (size_t)boundary_keep);
     hot_drain();
