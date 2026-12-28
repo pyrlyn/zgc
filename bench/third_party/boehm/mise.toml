@@ -1,4 +1,4 @@
-min_version = "2026.12.9"
+min_version = "2026.12.15"
 
 [tools]
 # bdwgc (Boehm GC) for the benchmark-only --gc=boehm baseline (bench/gc/gcdir.sh).
