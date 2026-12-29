@@ -1,3 +1,6 @@
+> [!WARNING]
+> **In development.** This project has no stable release yet.
+
 <h1><picture><source media="(prefers-color-scheme: dark)" srcset="brand/logo-dark.svg"><img src="brand/logo.svg" width="32" height="32" alt="" align="absmiddle"></picture> zgc: General-purpose garbage collector (GC)</h1>
 
 `zgc` ([pyrlyn/zgc](https://github.com/pyrlyn/zgc)) is a general-purpose garbage collection and memory management library implemented in Zig and C. It provides interchangeable collectors for language runtimes and native applications that implement the object and ownership contract in [`zgc.h`](zgc.h). Existing integrations include [ZKotlin](https://github.com/pyrlyn/zkotlin) and [Stator](https://github.com/pyrlyn/stator). The Zig package and ABI module are named `zgc`. See [migration notes](docs/MIGRATION.md) for the source/package naming break.
