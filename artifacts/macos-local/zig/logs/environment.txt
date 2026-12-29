@@ -1,0 +1,11 @@
+date_eet=2026-11-06 01:22:49 EET
+git_sha=5032f60ed9a708cf655ab067e377c0286d61eee2
+zig=0.17.1
+optimize=ReleaseFast
+lto=DISABLED (official ops.lto=full blocked on macOS: LTO requires LLD; LLD cannot link Mach-O in Zig 0.17.1)
+build=direct zig build-exe -OReleaseFast -lc (no -flto)
+hw=Apple M3 Max
+os=macOS 27.0.1
+ncpu=16
+load={ 9.96 8.17 7.07 }
+note=PROVISIONAL Mac Zig numbers — not produced by scripts/macos/zig-bench.sh (that script fails on LTO)
