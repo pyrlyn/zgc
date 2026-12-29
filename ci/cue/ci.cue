@@ -66,7 +66,7 @@ workflows: ci: {
 				uses: shared.#Actions.checkout.ref
 			}, {
 				uses: shared.#Actions.mise.ref
-				with: version: "2026.12.9"
+				with: version: "2026.12.15"
 			}, {
 				run: "python3 scripts/test_release_version.py"
 			}, {
@@ -99,7 +99,7 @@ workflows: ci: {
 				uses: shared.#Actions.checkout.ref
 			}, {
 				uses: shared.#Actions.mise.ref
-				with: version: "2026.12.9"
+				with: version: "2026.12.15"
 			}, {
 				run: "python3 scripts/test_release_version.py"
 			}, {

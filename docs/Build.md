@@ -12,7 +12,7 @@ tags:
 | Tool | Version | Where it is set |
 |---|---|---|
 | Zig | 0.17.1 | [`mise.toml`](../mise.toml) (`zig = "0.17.1"`), `minimum_zig_version` in [`build.zig.zon`](../build.zig.zon) |
-| mise | at least 2026.12.9 | `min_version` in `mise.toml`; CI installs the same version |
+| mise | at least 2026.12.15 | `min_version` in `mise.toml`; CI installs the same version |
 | Python 3 | not pinned | the scripts under `scripts/`, `bench/` and `docs/benchmarks/charts/` |
 | clang | not pinned | only for the C reference checks and the C benchmarks |
 
