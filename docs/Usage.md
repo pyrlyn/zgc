@@ -156,8 +156,20 @@ Variables are read at run time. The tables in the [README](../README.md) and in
 | `ZGC_THREADS`, `ZGC_BOUNDARY_KEEP`, `ZGC_EARLY_SCAN`, `ZGC_EARLY_SCAN_PER_MEMBER` | C `epoch` only. The Zig `epoch` has one collector thread. |
 
 `rc`, `perceus` and `compact` read no environment variables. The C `epoch` reads further tuning
-variables that the tables do not list; they are the `getenv` calls in
+variables that the tables do not list; they are the `getenv` and `zgc_env_i64` calls in
 [`epoch/gc.c`](../epoch/gc.c).
+
+C and Zig read numbers by one rule, `zgc_env_i64` in [`common/object.inc`](../common/object.inc) and
+`getenv_i64` in [`src/lib/host_util.zig`](../src/lib/host_util.zig):
+
+| Value | Counts as |
+|---|---|
+| Optional sign and decimal digits, zero or more | The number. |
+| Negative number | 0. |
+| Not a number (`abc`, `5ms`, `1_000`, spaces, empty), or outside 64 bits | Not set: the default. |
+
+What 0 means depends on the variable: no time for a budget, one thread for `ZGC_THREADS`, the adaptive
+default for `ZGC_MAX_QUEUED` and `ZGC_LOG_CAP`. A variable is read once per process.
 
 ## Test and benchmark executables
 

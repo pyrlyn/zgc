@@ -348,12 +348,13 @@ fn slabCmp(_: void, a: ?*anyopaque, b: ?*anyopaque) bool {
     return @intFromPtr(sa.base) < @intFromPtr(sb.base);
 }
 
+fn slabKeepInit() void {
+    if (slab_keep < 0) slab_keep = host.getenv_i64("ZGC_SLAB_KEEP", SLAB_RESIDENT_KEEP);
+}
+
 fn slabFlush() void {
     if (slab_pending.len == 0) return;
-    if (slab_keep < 0) {
-        slab_keep = host.getenv_i64("ZGC_SLAB_KEEP", SLAB_RESIDENT_KEEP);
-        if (slab_keep < 0) slab_keep = 0;
-    }
+    slabKeepInit();
     // The newest SLAB_FLUSH_MAX; `batch[0..n)` collects those to give back to the system.
     const take = @min(slab_pending.len, SLAB_FLUSH_MAX);
     const batch = slab_pending.items[slab_pending.len - take .. slab_pending.len];
@@ -833,14 +834,7 @@ fn handoff(wait_until: i64) void {
             mut.cur = null;
         }
     }
-    if (max_queued == 0) {
-        const qe = host.getenv_i64("ZGC_MAX_QUEUED", 0);
-        if (qe > 0) {
-            max_queued = @intCast(qe);
-            q_fixed = true;
-        } else max_queued = Q_ADAPT_START;
-        q_target_ns = @max(host.getenv_i64("ZGC_TARGET_PAUSE_US", TARGET_PAUSE_US_DEFAULT), 0) *| 1000;
-    }
+    if (max_queued == 0) queueInit();
     // The collector is behind. Waiting for it is the pause: C waits until the queue is short again,
     // however long the collector takes (5-18 ms while it released a million objects that died
     // together). The wait ends with this boundary's share of the pause instead; the mutator then
@@ -2189,6 +2183,16 @@ pub inline fn writeBarrier(o: ?*anyopaque) void {
     if (o) |q| logOp(@intFromPtr(q) | OP_MOD);
 }
 
+/// Once, at the first handoff.
+noinline fn queueInit() void {
+    const qe = host.getenv_i64("ZGC_MAX_QUEUED", 0);
+    if (qe > 0) {
+        max_queued = @intCast(qe);
+        q_fixed = true;
+    } else max_queued = Q_ADAPT_START;
+    q_target_ns = host.getenv_i64("ZGC_TARGET_PAUSE_US", TARGET_PAUSE_US_DEFAULT) *| 1000;
+}
+
 /// C: ZGC_TARGET_PAUSE_US defaults to 3000. A boundary here aims at 1 ms.
 const TARGET_PAUSE_US_DEFAULT: i64 = 1000;
 const FREE_BUDGET_MIN_NS: i64 = 100_000;
@@ -2344,3 +2348,74 @@ fn capMib(s: *const obj.PtrStack) f64 {
 }
 var dbg_slab_bytes: i64 = 0;
 var dbg_log_allocs: i64 = 0;
+
+test "environment: a value that is not a number is the default, negative is 0, read once" {
+    const env = struct {
+        extern fn setenv(name: [*:0]const u8, value: [*:0]const u8, overwrite: c_int) c_int;
+        extern fn unsetenv(name: [*:0]const u8) c_int;
+    };
+    const names = [_][*:0]const u8{
+        "ZGC_SLAB_KEEP", "ZGC_LOG_CAP", "ZGC_MAX_QUEUED", "ZGC_TARGET_PAUSE_US", "ZGC_FREE_BUDGET_US",
+    };
+    defer for (names) |n| {
+        _ = env.unsetenv(n);
+    };
+    const Settings = struct {
+        slab_keep: i64,
+        log_cap_fixed: bool,
+        max_queued: usize,
+        q_fixed: bool,
+        q_target_ns: i64,
+        free_budget_ns: i64,
+
+        fn read() @This() {
+            slabKeepInit();
+            logCapInit();
+            if (max_queued == 0) queueInit();
+            return .{
+                .slab_keep = slab_keep,
+                .log_cap_fixed = log_cap_fixed,
+                .max_queued = max_queued,
+                .q_fixed = q_fixed,
+                .q_target_ns = q_target_ns,
+                .free_budget_ns = freeBudgetNs(),
+            };
+        }
+    };
+    const unset: Settings = .{
+        .slab_keep = SLAB_RESIDENT_KEEP,
+        .log_cap_fixed = false,
+        .max_queued = Q_ADAPT_START,
+        .q_fixed = false,
+        .q_target_ns = TARGET_PAUSE_US_DEFAULT * 1000,
+        .free_budget_ns = @divTrunc(TARGET_PAUSE_US_DEFAULT * 1000, 4),
+    };
+    var zero = unset; // 0 also means the default for ZGC_LOG_CAP and ZGC_MAX_QUEUED
+    zero.slab_keep = 0;
+    zero.q_target_ns = 0;
+    zero.free_budget_ns = 0;
+    const seven: Settings = .{
+        .slab_keep = 7,
+        .log_cap_fixed = true,
+        .max_queued = 7,
+        .q_fixed = true,
+        .q_target_ns = 7000,
+        .free_budget_ns = 7000,
+    };
+    const cases = [_]struct { ?[*:0]const u8, Settings }{
+        .{ null, unset }, .{ "abc", unset }, .{ "5ms", unset }, .{ "", unset },
+        .{ "0", zero },   .{ "-5", zero },   .{ "7", seven },
+    };
+    for (cases) |case| {
+        slab_keep = -1;
+        log_cap_read = false;
+        log_cap_fixed = false;
+        max_queued = 0;
+        q_fixed = false;
+        free_budget_ns = -1;
+        for (names) |n| _ = if (case[0]) |v| env.setenv(n, v, 1) else env.unsetenv(n);
+        try std.testing.expectEqual(case[1], Settings.read());
+        for (names) |n| _ = env.setenv(n, "9", 1);
+        try std.testing.expectEqual(case[1], Settings.read());
+    }
+}

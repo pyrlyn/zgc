@@ -42,6 +42,7 @@
 // k-fold during a major (both measured worse, see bench/results/gc/exp/combined).
 // Program exit drains the queue only for --leak-check / --alloc malloc builds or ZGC_EXIT_DRAIN=1.
 // See compiler/gc/docs/architecture.md, section 7.
+#include <limits.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdint.h>
@@ -274,7 +275,7 @@ static int slab_cmp(const void *a, const void *b) { uintptr_t x = (uintptr_t)(*(
 /* Epoch boundary: empty slabs into the pool; beyond SLAB_RESIDENT_KEEP resident ones, back to the OS. */
 static void slab_flush(void) {
     if (!slab_pending.len) return;
-    if (slab_keep < 0) { const char *e = getenv("ZGC_SLAB_KEEP"); slab_keep = e && *e ? atoll(e) : SLAB_RESIDENT_KEEP; if (slab_keep < 0) slab_keep = 0; }
+    if (slab_keep < 0) slab_keep = zgc_env_i64("ZGC_SLAB_KEEP", SLAB_RESIDENT_KEEP);
     size_t n = 0;
     for (size_t i = 0; i < slab_pending.len; i++) {
         Slab *s = slab_pending.items[i];
@@ -505,11 +506,11 @@ static void handoff(void) {
         pthread_cond_signal(&cv_work);
     }
     if (!max_queued) {
-        const char *e = getenv("ZGC_MAX_QUEUED");
-        if (e && atoi(e) > 0) { max_queued = (size_t)atoi(e); q_fixed = 1; } else max_queued = Q_ADAPT_START;
-        e = getenv("ZGC_TARGET_PAUSE_US"); q_target_ns = zgc_us_to_ns(e && *e ? atoll(e) : 3000);   /* ZGC_TARGET_PAUSE_US, default 3 ms */
+        int64_t v = zgc_env_i64("ZGC_MAX_QUEUED", 0);
+        if (v > 0) { max_queued = v < INT_MAX ? (size_t)v : INT_MAX; q_fixed = 1; } else max_queued = Q_ADAPT_START;
+        q_target_ns = zgc_us_to_ns(zgc_env_i64("ZGC_TARGET_PAUSE_US", 3000));   /* default 3 ms */
     }
-    if (major_slack < 0) { const char *e = getenv("ZGC_MAJOR_SLACK"); major_slack = e && *e ? atoi(e) : 1; if (major_slack < 1) major_slack = 1; }
+    if (major_slack < 0) { int64_t v = zgc_env_i64("ZGC_MAJOR_SLACK", 1); major_slack = v < 1 ? 1 : v < INT_MAX ? (int)v : INT_MAX; }
     /* a major detection is one long collector step: let the queue grow (bounded) instead of stopping the
      * mutator; the backlog is carried over, and the raised limit stays until it is back under max_queued,
      * so the mutator never waits for the whole backlog at once */
@@ -596,8 +597,8 @@ __attribute__((noinline)) static void boundary(void) {
     int64_t t0 = rt_nanos();
     ep_epochs++;
     handoff();
-    if (free_budget_ns < 0) { const char *e = getenv("ZGC_FREE_BUDGET_US"); free_budget_ns = e && *e ? zgc_us_to_ns(atoll(e)) : (q_target_ns / 2 > FREE_BUDGET_MIN_NS ? q_target_ns / 2 : FREE_BUDGET_MIN_NS); }
-    if (boundary_keep < 0) { const char *e = getenv("ZGC_BOUNDARY_KEEP"); boundary_keep = e && *e ? atoll(e) : BOUNDARY_KEEP_DEFAULT; if (boundary_keep < 0) boundary_keep = 0; }
+    if (free_budget_ns < 0) { int64_t us = zgc_env_i64("ZGC_FREE_BUDGET_US", -1); free_budget_ns = us >= 0 ? zgc_us_to_ns(us) : (q_target_ns / 2 > FREE_BUDGET_MIN_NS ? q_target_ns / 2 : FREE_BUDGET_MIN_NS); }
+    if (boundary_keep < 0) boundary_keep = zgc_env_i64("ZGC_BOUNDARY_KEEP", BOUNDARY_KEEP_DEFAULT);
     process_returns(free_budget_ns, t0, (size_t)boundary_keep);
     hot_drain();
     slab_flush();
@@ -614,14 +615,14 @@ static int c_after_flush;
 static int defer_live = 1;   /* ZGC_DEFER_LIVE, see dec_apply */
 static __attribute__((noinline)) void log_first(void) {
     /* first log: before the collector thread exists, so no race on the tunables */
-    const char *e = getenv("ZGC_LOG_FLOOR"); if (e && atoll(e) > 0) log_floor = (size_t)atoll(e);
-    e = getenv("ZGC_PURE_NOBOOST"); if (e && *e) pure_noboost = atoi(e) != 0;
+    int64_t v = zgc_env_i64("ZGC_LOG_FLOOR", 0); if (v > 0) log_floor = (size_t)v;
+    const char *e = getenv("ZGC_PURE_NOBOOST"); if (e && *e) pure_noboost = atoi(e) != 0;
     e = getenv("ZGC_DEFER_LIVE"); defer_live = !(e && *e == '0');
-    e = getenv("ZGC_DEFER_FLUSH"); if (e && atoll(e) > 0) defer_flush = defer_flush_base = atoll(e);
-    e = getenv("ZGC_PURE_RATIO"); if (e && atoll(e) > 0) pure_ratio = atoll(e);
-    e = getenv("ZGC_MIN_THRESHOLD"); if (e && atoll(e) > 0) c_threshold = c_min_threshold = (size_t)atoll(e);
-    e = getenv("ZGC_LOG_CAP");
-    if (e && atoll(e) > 0) { size_t c = (size_t)atoll(e); log_cap = c > LOG_CAP ? LOG_CAP : c; log_cap_fixed = 1; } else log_cap_follow();
+    v = zgc_env_i64("ZGC_DEFER_FLUSH", 0); if (v > 0) defer_flush = defer_flush_base = v;
+    v = zgc_env_i64("ZGC_PURE_RATIO", 0); if (v > 0) pure_ratio = v;
+    v = zgc_env_i64("ZGC_MIN_THRESHOLD", 0); if (v > 0) c_threshold = c_min_threshold = (size_t)v;
+    v = zgc_env_i64("ZGC_LOG_CAP", 0);
+    if (v > 0) { log_cap = v > LOG_CAP ? LOG_CAP : (size_t)v; log_cap_fixed = 1; } else log_cap_follow();
     pthread_mutex_lock(&mu); cur = log_new(); pthread_mutex_unlock(&mu);
 }
 static inline __attribute__((always_inline)) void log_op(uintptr_t e) {
@@ -977,11 +978,9 @@ static void *helper_main(void *arg) {
     return NULL;
 }
 static void start_helpers(void) {
-    const char *e = getenv("ZGC_THREADS");
     long cores = sysconf(_SC_NPROCESSORS_ONLN);
-    int n = e && *e ? atoi(e) : (int)(cores < 4 ? cores : 4);
-    if (n < 1) n = 1;
-    if (n > MAX_THREADS) n = MAX_THREADS;
+    int64_t want = zgc_env_i64("ZGC_THREADS", cores < 4 ? cores : 4);
+    int n = want < 1 ? 1 : want > MAX_THREADS ? MAX_THREADS : (int)want;
     n_threads = n;
     for (int i = 1; i < n; i++) {
         pthread_t t;
@@ -1463,8 +1462,8 @@ static int ps_has(PSet *s, void *p) {
 static void es_child(void *t) { if (t && is_traced(t)) ps_add(&es, t); }
 #define ES_MAX_LOGS 64
 static size_t try_early(uint64_t applied_seq) {
-    if (early_scan_max < 0) { const char *e = getenv("ZGC_EARLY_SCAN"); early_scan_max = e && *e ? atoll(e) : EARLY_SCAN_MAX; }
-    if (early_scan_per_member < 0) { const char *e = getenv("ZGC_EARLY_SCAN_PER_MEMBER"); early_scan_per_member = e && *e ? atoll(e) : EARLY_SCAN_PER_MEMBER; }
+    if (early_scan_max < 0) early_scan_max = zgc_env_i64("ZGC_EARLY_SCAN", EARLY_SCAN_MAX);
+    if (early_scan_per_member < 0) early_scan_per_member = zgc_env_i64("ZGC_EARLY_SCAN_PER_MEMBER", EARLY_SCAN_PER_MEMBER);
     if (!early_scan_max) return 0;
     Log *pend[ES_MAX_LOGS]; size_t np = 0, entries = 0; uint64_t h;
     pthread_mutex_lock(&mu);
@@ -1518,7 +1517,8 @@ static void major_adapt(void) {
 }
 static void *collector_main(void *arg) {
     (void)arg;
-    { const char *e = getenv("ZGC_SLICE_ROOTS"); if (e && *e) slice_roots = (size_t)atoll(e); } { const char *e = getenv("ZGC_MAJOR_RATIO"); if (e && atoll(e) > 0) major_ratio = major_ratio_base = atoll(e); }   /* tests: majors sooner */
+    slice_roots = (size_t)zgc_env_i64("ZGC_SLICE_ROOTS", SLICE_ROOTS);
+    { int64_t v = zgc_env_i64("ZGC_MAJOR_RATIO", 0); if (v > 0) major_ratio = major_ratio_base = v; }   /* tests: majors sooner */
     start_helpers();
     pthread_mutex_lock(&mu);
     for (;;) {
@@ -1549,13 +1549,13 @@ static void *collector_main(void *arg) {
             /* Carry-over (opt-in, ZGC_CARRY_QUEUE): while the queue holds that many logs, only apply logs and
              * leave detection (roots stay buffered) for a later log, unless the buffer grew 8x past the
              * threshold. Detection work then never stacks up behind a full queue. */
-            if (carry_q < 0) { const char *e = getenv("ZGC_CARRY_QUEUE"); carry_q = e && *e ? atoll(e) : 0; }
+            if (carry_q < 0) carry_q = zgc_env_i64("ZGC_CARRY_QUEUE", 0);
             int behind = carry_q > 0 && (int64_t)q_seen >= carry_q && c_roots.len < 8 * c_threshold;
             if (incremental_major < 0) {
                 const char *e = getenv("ZGC_INC_MAJOR"); incremental_major = e && *e ? *e != '0' : 1;
-                e = getenv("ZGC_MAJOR_STEP"); im_step_budget = e && *e ? atoll(e) : MAJOR_STEP;
+                im_step_budget = zgc_env_i64("ZGC_MAJOR_STEP", MAJOR_STEP);
                 e = getenv("ZGC_SIDE_MINOR"); side_minors = e && *e ? *e != '0' : 1;
-                e = getenv("ZGC_MAJOR_STEP_US"); im_step_ns = (e && *e ? atoll(e) : MAJOR_STEP_US) * 1000;
+                im_step_ns = zgc_us_to_ns(zgc_env_i64("ZGC_MAJOR_STEP_US", MAJOR_STEP_US));
             }
             if (im_state) {
                 int64_t td = rt_nanos();

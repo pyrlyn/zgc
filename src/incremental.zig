@@ -928,3 +928,22 @@ pub fn debugDeferredLen() usize {
     return deferred.count;
 }
 pub const debugPoolPages = regions.debugPoolPages;
+
+test "environment: ZGC_BUDGET_US that is not a number is the default, negative is 0, read once" {
+    const env = struct {
+        extern fn setenv(name: [*:0]const u8, value: [*:0]const u8, overwrite: c_int) c_int;
+        extern fn unsetenv(name: [*:0]const u8) c_int;
+    };
+    defer _ = env.unsetenv("ZGC_BUDGET_US");
+    const default = CC_DEFAULT_BUDGET_US * 1000;
+    const cases = [_]struct { [*:0]const u8, i64 }{
+        .{ "abc", default }, .{ "5ms", default }, .{ "", default }, .{ "0", 0 }, .{ "-5", 0 }, .{ "7", 7000 },
+    };
+    for (cases) |case| {
+        cc_budget_ns = -1;
+        _ = env.setenv("ZGC_BUDGET_US", case[0], 1);
+        try std.testing.expectEqual(case[1], budgetNs());
+        _ = env.setenv("ZGC_BUDGET_US", "9", 1);
+        try std.testing.expectEqual(case[1], budgetNs());
+    }
+}

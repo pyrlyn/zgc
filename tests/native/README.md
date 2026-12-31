@@ -18,9 +18,13 @@ node scripts/wasm/run.mjs zig-out/bin/gc-test-incremental.wasm
 
 The historical compiler integration harness lives in [ZKotlin](https://github.com/pyrlyn/zkotlin/tree/main/native/gc/c/tests/zig).
 
-`epoch_c_address_space.c` is the one test here that drives the **C** epoch collector: it includes `epoch/gc.c`
+`epoch_c_address_space.c` drives the **C** epoch collector: it includes `epoch/gc.c`
 and registers page addresses above 2^47 (Linux aarch64 maps user memory up to 2^48), a regression test for the
 page bitmap that once covered only 47 bits. `zig build test` builds and runs it (not for wasm).
+
+`epoch_c_env.c` also includes `epoch/gc.c`: it runs a process per environment and checks what the collector
+made of each numeric `ZGC_*` variable. `src/epoch.zig` and `src/incremental.zig` end with the same test for
+the Zig collectors.
 
 `compact` is tested by `compact.zig` instead of `suite.zig` (it keeps no statistics). Allocation
 modes (`-Dleakcheck`, `-Dpool`, `-Dplain-malloc`) are exercised by `zig build test` with those

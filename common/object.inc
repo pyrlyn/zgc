@@ -37,6 +37,23 @@ static inline int64_t zgc_us_to_ns(long long us) {
     return (int64_t)us * 1000;
 }
 
+/* The number in environment variable `name`: an optional sign and decimal digits. A negative number is 0.
+ * Unset, empty, not a number or outside int64_t gives `dflt`, unchanged, so a negative `dflt` tells "no
+ * value" from every value. The same rule as `getenv_i64` in src/lib/host_util.zig. */
+static inline int64_t zgc_env_i64(const char *name, int64_t dflt) {
+    const char *e = getenv(name);
+    if (!e) return dflt;
+    int neg = *e == '-';
+    if (neg || *e == '+') e++;
+    int64_t v = 0;   /* summed below zero: INT64_MIN has no positive counterpart */
+    do {
+        if (*e < '0' || *e > '9') return dflt;
+        if (__builtin_mul_overflow(v, 10, &v) || __builtin_sub_overflow(v, *e - '0', &v)) return dflt;
+    } while (*++e);
+    if (neg) return 0;
+    return v == INT64_MIN ? dflt : -v;
+}
+
 typedef zgc_visit_fn visit_fn;
 typedef ZgcVTab VTab;
 
