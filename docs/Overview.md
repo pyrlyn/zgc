@@ -69,7 +69,8 @@ Each collector directory has a `caps` file listing what tests may expect of it: 
 Only what the documents in this repository state:
 
 - Thread-local allocation buffers are described in [[next-epochs-tlab]] and are not started.
-- A per-epoch nursery is proposed in [[next-epoch-nursery]] and is not prototyped.
+- A per-epoch nursery is proposed in [[next-epoch-nursery]] and is not prototyped. Instruction
+  counts put its goal out of reach.
 - The zbmk and pyrlyn-charts pins are to move to tags once those tools are tagged ([[ZBMK]]).
 
 ## Relation to other pyrlyn projects
