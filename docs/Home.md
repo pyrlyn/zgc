@@ -31,7 +31,7 @@ Map of the notes in this vault. The repository root is the vault; notes live in 
 ## Proposals
 
 - [[next-epochs-tlab]]: the design sketch behind the `epoch` collector, and the TLAB follow-up.
-- [[next-epoch-nursery]]: a per-epoch nursery with bump allocation (not prototyped).
+- [[next-epoch-nursery]]: a per-epoch nursery with bump allocation (not prototyped; instruction counts say to drop it).
 
 ## Benchmarks
 
