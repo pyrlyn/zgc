@@ -110,7 +110,7 @@ Paired Mac numbers for SHA `31bdbcf` live on the runner at
 | Kotlin compiler benchmark harnesses | Maintained in [ZKotlin](https://github.com/pyrlyn/zkotlin/tree/main/native/gc/c/bench). |
 | `bench/third_party/boehm` | Third-party C (bdwgc). Benchmark-only. |
 | Historical C-via-Zig compiler integration and mutation harness | Maintained in ZKotlin. |
-| epoch parallel MarkGray/Scan, incremental major, side-minor, early validation | C pause/RSS paths. Not claimed equivalent. Serial collector thread = `ZGC_THREADS=1`. |
+| epoch parallel MarkGray/Scan, incremental major, side-minor, early validation | C pause/RSS paths. Not claimed equivalent. Serial collector thread by default. Experimental native `-Depoch-spindle=true` uses Spindle for bounded major MarkGray batches only; see [[ZGC-SPINDLE]]. |
 | `RT_LEAKCHECK` / ASan region tags | Compiler-driven. |
 | ZKotlin `runtime.c` | Lives in [pyrlyn/zkotlin](https://github.com/pyrlyn/zkotlin). Host stub matches its clock on macOS. |
 

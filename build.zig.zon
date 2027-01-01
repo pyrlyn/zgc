@@ -3,9 +3,18 @@
     .version = "0.1.0",
     .minimum_zig_version = "0.17.1",
     .fingerprint = 0x5820f9161eb201a9,
+    .dependencies = .{
+        .spindle = .{
+            .url = "https://github.com/pyrlyn/spindle/archive/750fce8ff9431b381f48183533ed4f6c922aee27.tar.gz",
+            .hash = "spindle-0.1.0-heaAMFsYCwDPwV_gMBFyjqliu0gjGERiRdk_OwMhJvPb",
+            .lazy = true,
+        },
+    },
     .paths = .{
         "build.zig",
         "build.zig.zon",
+        "LICENSE",
+        "NOTICE",
         "src",
         "tests/native",
         "bench/native",

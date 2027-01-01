@@ -1,0 +1,58 @@
+diff --git a/build.zig b/build.zig
+index 089f780..df8c3ad 100644
+--- a/build.zig
++++ b/build.zig
+@@ -275,6 +275,10 @@ pub fn build(b: *std.Build) void {
+         });
+         if (is_wasm) suite.stack_size = wasm_stack;
+         b.installArtifact(suite);
++        if (std.mem.eql(u8, g, "epoch")) {
++            const bg_probe = b.step("background-major-probe", "Build focused benchmark fixture");
++            bg_probe.dependOn(&b.addInstallArtifact(suite, .{}).step);
++        }
+ 
+         const run = b.addRunArtifact(suite);
+         run.has_side_effects = true;
+diff --git a/tests/native/suite.zig b/tests/native/suite.zig
+index c820a80..6ba887e 100644
+--- a/tests/native/suite.zig
++++ b/tests/native/suite.zig
+@@ -574,6 +574,7 @@ fn deferredStress(poll_steps: u32, major: bool, iters: usize) void {
+         l.* = 1 + i % 7;
+         h.* = stressRing(l.*);
+     }
++    const bench_start = host.rt_nanos();
+     var rnd: u64 = @as(u64, 0x9e3779b97f4a7c15) +% poll_steps;
+     for (0..iters) |it| {
+         rnd = rnd *% 6364136223846793005 +% 1442695040888963407;
+@@ -614,6 +615,8 @@ fn deferredStress(poll_steps: u32, major: bool, iters: usize) void {
+         }
+         if (it % 65536 == 65535) for (heads, lens) |h, l| stressCheck(h, l);
+     }
++    const bench_end = host.rt_nanos();
++    std.debug.print("background_mutator_ns={d}\n", .{bench_end - bench_start});
+     for (heads, lens) |h, l| stressCheck(h, l);
+     gc.rt_gc_collect();
+     for (heads, lens) |h, l| stressCheck(h, l);
+@@ -1380,6 +1383,21 @@ fn poolCompaction() void {
+ pub fn main() u8 {
+     const gname = std.mem.span(gc.rt_gc_name());
+     std.debug.print("gc={s}\n", .{gname});
++    if (comptime @hasDecl(gc, "debugForceMajor")) {
++        const t0 = host.rt_nanos();
++        deferredStress(0, true, 400_000);
++        const t1 = host.rt_nanos();
++        var st: abi.Stats = undefined;
++        gc.rt_gc_stats(&st);
++        std.debug.print("background_total_ns={d} ids={d} freed={d} bad={d} reclaimed={d} pause_max_ns={d} fails={d}\n", .{ t1 - t0, stress_ids, stress_freed, stress_bad, st.reclaimed, st.pause_ns_max, fails });
++        if (comptime @hasDecl(gc, "debugSpindleEnabled")) {
++            if (gc.debugSpindleEnabled()) {
++                std.debug.print("background_batches={d} background_workers={d} serial_full_detections={d}\n", .{ gc.debugSpindleBatches(), gc.debugSpindleWorkers(), gc.debugSpindleSerialFullDetections() });
++                check(gc.debugSpindleBatches() > 0 and gc.debugSpindleWorkers() > 1, "bulk background really executed");
++            }
++        }
++        return if (fails == 0) 0 else 1;
++    }
+     acyclicAlloc();
+     storageHooks();
+     poolCompaction();

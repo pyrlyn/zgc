@@ -1,2 +1,9 @@
 zgc
 Copyright 2026 pyrlyn
+
+Optional native Epoch Spindle backend:
+Spindle
+Copyright 2026 pyrlyn
+Licensed under Apache-2.0; see the pinned Spindle package LICENSE and NOTICE.
+Vendored Zig standard-library backends retain the MIT License (Expat),
+Copyright (c) Zig contributors; these are not used by the Epoch marking backend.
