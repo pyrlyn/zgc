@@ -28,6 +28,10 @@ Map of the notes in this vault. The repository root is the vault; notes live in 
 - [[FALLIBLE_RC]]: the optional `rt_rc_try_alloc` extension of the Zig plain RC archive.
 - [[MIGRATION]]: the rename from the pre-release `kxgc` names to `zgc`.
 
+## Plan
+
+- [[remaining-work]]: what is left, by priority, and what is in progress.
+
 ## Proposals
 
 - [[next-epochs-tlab]]: the design sketch behind the `epoch` collector, and the TLAB follow-up.
