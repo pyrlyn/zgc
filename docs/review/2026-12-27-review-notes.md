@@ -29,3 +29,6 @@ A program that switches collectors, or compares the C and Zig builds, can get ve
 pacing from the same environment. Suggestion: pick one rule (the Zig one is the safer: invalid
 means default, negative means 0), apply it in the C files too, keep the "not read yet" sentinel
 separate from the value so a negative input is read once, and document it in [[Usage]].
+
+Done since ([issue 69](https://github.com/pyrlyn/zgc/issues/69)): the table shows the state before that
+change, and [[Usage#Environment variables]] the rule both now follow.

@@ -185,6 +185,26 @@ pub fn build(b: *std.Build) void {
         test_step.dependOn(&run_epoch_c_va.step);
     }
 
+    // How the C epoch collector reads its environment. It forks a process per environment.
+    if (!is_wasm and (only == null or std.mem.eql(u8, only.?, "epoch"))) {
+        const epoch_c_env = b.addExecutable(.{
+            .name = "gc-test-epoch-c-env",
+            .root_module = b.createModule(.{
+                .target = target,
+                .optimize = optimize,
+                .link_libc = true,
+            }),
+        });
+        epoch_c_env.root_module.addCSourceFiles(.{
+            .files = &.{ "tests/native/epoch_c_env.c", "common/standalone_host.c" },
+            .flags = &.{ "-std=gnu11", "-I." },
+        });
+        epoch_c_env.root_module.addIncludePath(b.path("."));
+        const run_epoch_c_env = b.addRunArtifact(epoch_c_env);
+        run_epoch_c_env.has_side_effects = true;
+        test_step.dependOn(&run_epoch_c_env.step);
+    }
+
     // The C incremental collector's deferred root membership classification.
     if (!is_wasm and (only == null or std.mem.eql(u8, only.?, "incremental"))) {
         const incremental_c_invariants = b.addExecutable(.{
@@ -328,6 +348,33 @@ pub fn build(b: *std.Build) void {
             exe.lto = ops_lto;
             if (is_wasm) exe.stack_size = wasm_stack;
             b.installArtifact(exe);
+        }
+
+        // How the collectors that read the environment take its values (`test { }` in the collector's file).
+        if (!is_wasm and (std.mem.eql(u8, g, "incremental") or std.mem.eql(u8, g, "epoch"))) {
+            const coll_unit = b.addTest(.{
+                .name = b.fmt("{s}-unit", .{g}),
+                .root_module = b.createModule(.{
+                    .root_source_file = b.path(b.fmt("src/{s}.zig", .{g})),
+                    .target = target,
+                    .optimize = optimize,
+                    .link_libc = true,
+                    .imports = &.{
+                        .{ .name = "zgc", .module = zgc },
+                        .{ .name = "host", .module = host },
+                        .{ .name = "leakcheck", .module = leakcheck },
+                        .{ .name = "host_options", .module = host_options },
+                    },
+                }),
+                .filters = &.{"environment"}, // the tests of common/regions.zig run in regions-unit
+            });
+            coll_unit.root_module.addCSourceFile(.{
+                .file = b.path("tests/native/rt_leak_obj_stub.c"),
+                .flags = &.{"-std=c11"},
+            });
+            const run_coll_unit = b.addRunArtifact(coll_unit);
+            run_coll_unit.has_side_effects = true;
+            test_step.dependOn(&run_coll_unit.step);
         }
 
         // Static library for a consumer runtime: collector + runtime_host (extern → runtime.c).

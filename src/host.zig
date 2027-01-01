@@ -127,3 +127,7 @@ pub const memRealloc = util.memRealloc;
 pub const getenv_i64 = util.getenv_i64;
 pub const getenv_present = util.getenv_present;
 pub const peakRssKb = util.peakRssKb;
+
+test {
+    _ = util;
+}

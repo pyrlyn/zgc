@@ -164,6 +164,10 @@ Paired Mac Zig timings are not in this repo yet. Linux VM logs are not Mac.
 | `ZGC_EARLY_SCAN` | run | C `epoch`: queued log entries early validation may scan for a candidate batch before it waits for the queue (default 32 x 32768; 0 disables early validation) |
 | `ZGC_EARLY_SCAN_PER_MEMBER` | run | C `epoch`: at most this many queued entries per batch member, too (default 2; 0: no such bound) |
 
+The C and the Zig collectors read a number the same way: an optional sign and decimal digits, nothing
+else. A negative number counts as 0. A value that is not a number (`abc`, `5ms`, empty) or does not fit
+64 bits counts as not set, so the default applies. Each variable is read once.
+
 ## Selecting an implementation
 
 Link one C implementation (`<name>/gc.c`) and provide the host callbacks in

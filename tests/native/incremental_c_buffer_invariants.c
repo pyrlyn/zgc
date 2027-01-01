@@ -36,6 +36,18 @@ int main(void) {
     cc_budget_ns = -1;
     assert(budget_ns() == 250000);
     assert(zgc_us_to_ns(INT64_MIN) == INT64_MIN && zgc_us_to_ns(-2) == -2000);
+    /* Not a number is the default, a negative number 0, and either way the variable is read once. */
+    static const struct { const char *value; int64_t ns; } cases[] = {
+        { "abc", CC_DEFAULT_BUDGET_US * 1000 }, { "5ms", CC_DEFAULT_BUDGET_US * 1000 }, { "", CC_DEFAULT_BUDGET_US * 1000 },
+        { "0", 0 }, { "-5", 0 },
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {
+        setenv("ZGC_BUDGET_US", cases[i].value, 1);
+        cc_budget_ns = -1;
+        assert(budget_ns() == cases[i].ns);
+        setenv("ZGC_BUDGET_US", "9", 1);
+        assert(budget_ns() == cases[i].ns);
+    }
     unsetenv("ZGC_BUDGET_US");
     cc_budget_ns = -1;
     assert(budget_ns() == CC_DEFAULT_BUDGET_US * 1000);
