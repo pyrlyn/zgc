@@ -90,10 +90,15 @@ pub fn build(b: *std.Build) void {
         .elf, .coff, .wasm => .full,
         else => .none,
     };
+    // Zig keeps a frame pointer in every function of a release build, also in leaves of a few instructions, and the
+    // collectors call several of those per dead object (`mutReleaseChild` for each null field). clang, which builds the C
+    // reference, leaves it out there.
+    const bench_omit_fp: ?bool = if (bench_opt == .fast) true else null;
     const host_fast = b.createModule(.{
         .root_source_file = b.path("src/host.zig"),
         .target = target,
         .optimize = bench_opt,
+        .omit_frame_pointer = bench_omit_fp,
         .link_libc = true,
     });
     host_fast.addImport("host_options", host_options);
@@ -107,6 +112,7 @@ pub fn build(b: *std.Build) void {
         .root_source_file = b.path("src/runtime_host.zig"),
         .target = target,
         .optimize = lib_opt,
+        .omit_frame_pointer = true,
         .link_libc = true,
     });
     zgc_lib.addImport("host_options", host_options);
@@ -273,6 +279,7 @@ pub fn build(b: *std.Build) void {
             .root_source_file = b.path(b.fmt("src/{s}.zig", .{g})),
             .target = target,
             .optimize = bench_opt,
+            .omit_frame_pointer = bench_omit_fp,
             .link_libc = true,
         });
         bcoll.addImport("zgc", zgc);
@@ -286,6 +293,7 @@ pub fn build(b: *std.Build) void {
                 .root_source_file = b.path("bench/native/ops.zig"),
                 .target = target,
                 .optimize = bench_opt,
+                .omit_frame_pointer = bench_omit_fp,
                 .link_libc = true,
                 .strip = if (strip_opt) |v| v else if (is_wasm) true else null,
                 .imports = &.{
@@ -316,6 +324,7 @@ pub fn build(b: *std.Build) void {
                     .root_source_file = b.path(b.fmt("bench/native/{s}.zig", .{bench})),
                     .target = target,
                     .optimize = bench_opt,
+                    .omit_frame_pointer = bench_omit_fp,
                     .link_libc = true,
                     .strip = if (strip_opt) |v| v else if (is_wasm) true else null,
                     .imports = &.{
@@ -335,6 +344,7 @@ pub fn build(b: *std.Build) void {
             .root_source_file = b.path(b.fmt("src/{s}.zig", .{g})),
             .target = target,
             .optimize = lib_opt,
+            .omit_frame_pointer = true,
             .link_libc = true,
         });
         coll_rt.addImport("zgc", zgc_lib);

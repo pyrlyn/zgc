@@ -548,11 +548,38 @@ node scripts/wasm/run.mjs zig-out-wasm/bin/gc-cycles-incremental.wasm 1000000 sh
   `PtrStack` blocks are a power of two less the allocator's header, so they do not round up to the
   next size.
 
+## epoch: frame pointers
+
+Zig keeps a frame pointer in every function of a release build, also in a leaf of a few
+instructions; clang, which builds the C reference, leaves it out there. The collector thread calls
+`mutReleaseChild` once for each pointer field of a dead object, and for a null field that function
+was 6 instructions against 3 in C. `build.zig` now sets `omit_frame_pointer` for the ReleaseFast
+benchmarks and for the `gc-libs`. `gc-bc` and the modules a consumer compiles into its own program
+keep the consumer's setting.
+
+Instructions per `alloc_drop` under callgrind, x86_64 Linux VM, C built with `clang -O3 -flto`,
+Zig with `-Dcpu=x86_64_v2` (valgrind does not know newer instructions), N = 200000 and 400000 (the
+difference of the two runs divided by the operations between them), three repetitions:
+
+| | mutator thread | collector thread |
+| --- | --- | --- |
+| C | 152 | 148-151 |
+| Zig, before | 140-141 | 162-172 |
+| Zig, no frame pointers | 126 | 139-145 |
+
+On the mutator thread `rc_pair`, `field_store` and `lru_move` move by about 2% in either direction; their
+collector-thread counts include waiting and are not comparable. Instruction counts do not replace
+timings. Darwin links without LTO, so more of these small functions stay calls there; the paired
+timing on Apple Silicon is still to be done. A sampling profiler that walks frame pointers no
+longer sees the collector's own frames: build with `.omit_frame_pointer = false` for that, or use
+DWARF unwinding.
+
 ## Verdict
 
 **NOT READY.** Native tests pass on Zig 0.17.1 (Debug and ReleaseFast, 4/4).
 Mac SHA `19d8182` official scripts passed; epoch `field_store` closed to +1.4%.
 Remaining Mac bottleneck is epoch `alloc_drop` (C 13.07 vs Zig 15.24 ns, +16.6%
 at N=4M). This SHA thins `allocTrace`/`freeTrace`/`slab_*` so Darwin no-LTO
-matches C’s inlined alloc/drop protocol. Full collector parity is still
-incomplete. Linux VM timings are not Mac-to-Mac. Do not update C baselines.
+matches C’s inlined alloc/drop protocol. Since then the benchmarks and the `gc-libs` are built
+without frame pointers (section above), which still has to be timed on a Mac. Full collector
+parity is still incomplete. Linux VM timings are not Mac-to-Mac. Do not update C baselines.
